@@ -1,6 +1,21 @@
 // Unified API & Mock Service Layer for Month-End HR Self-Audit Assistant
 
-export const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
+const getApiBase = () => {
+  let envBase = import.meta.env.VITE_API_BASE;
+  if (envBase) {
+    if (!envBase.startsWith("http://") && !envBase.startsWith("https://")) {
+      envBase = `https://${envBase}`;
+    }
+    return envBase.replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const saved = localStorage.getItem("HR_API_BASE");
+    if (saved) return saved.replace(/\/+$/, "");
+  }
+  return "http://127.0.0.1:8000";
+};
+
+export const API_BASE = getApiBase();
 
 // In Phase 5, real API calls are enabled by default, connecting to FastAPI + SQLite/PostgreSQL
 export let USE_MOCK = false;

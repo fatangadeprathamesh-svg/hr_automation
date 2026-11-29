@@ -292,3 +292,39 @@ python backend/tests/test_dataset_verification.py
 # 3. Build Frontend Production Bundle
 npm --prefix frontend run build
 ```
+
+---
+
+## 11. Cloud Deployment Guide
+
+The repository includes pre-configured deployment manifests for **Render**, **Vercel**, and **Railway**.
+
+### Option A: One-Click Full-Stack Deployment on Render (Recommended)
+
+Click the link below to deploy both the Python FastAPI backend and Vite React frontend with a single click via Render Blueprints (`render.yaml`):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/fatangadeprathamesh-svg/hr_automation)
+
+**Direct Deployment URL:**  
+`https://render.com/deploy?repo=https://github.com/fatangadeprathamesh-svg/hr_automation`
+
+Render will automatically provision:
+- **`hr-audit-backend`**: FastAPI REST Web Service running on Python 3.11 with SQLite / PostgreSQL support.
+- **`hr-audit-frontend`**: React 18 SPA static site with automatic client-side routing rewrites (`/index.html`) connected to the backend.
+
+### Option B: Deploy Frontend to Vercel
+
+1. Go to [vercel.com/new](https://vercel.com/new) and import `https://github.com/fatangadeprathamesh-svg/hr_automation`.
+2. Set **Root Directory** to `frontend`.
+3. Add Environment Variable:
+   - `VITE_API_BASE`: `<your_deployed_backend_url>`
+4. Click **Deploy**. Vercel will automatically apply the pre-configured [vercel.json](file:///frontend/vercel.json) rewrite rules.
+
+### Option C: Deploy with Docker / Railway
+
+Both root and backend include a [Dockerfile](file:///backend/Dockerfile) and [Procfile](file:///backend/Procfile) for container platforms:
+```bash
+docker build -t hr-audit-backend backend/
+docker run -p 8000:8000 hr-audit-backend
+```
+

@@ -80,6 +80,36 @@ def ensure_baseline_schema_and_accounts(db: Session) -> dict:
 
     # 1. Ensure 4 core test personas exist in Employee table
     personas = [
+        # Standard EMP0001 format matching UI personas
+        {
+            "id": "EMP0001",
+            "name": "Alice Employee",
+            "email": "alice@company.com",
+            "role": "employee",
+            "mgr": "EMP0002",
+        },
+        {
+            "id": "EMP0002",
+            "name": "Bob Manager",
+            "email": "bob@company.com",
+            "role": "manager",
+            "mgr": None,
+        },
+        {
+            "id": "EMP0003",
+            "name": "Carol HR Admin",
+            "email": "carol@company.com",
+            "role": "hr_admin",
+            "mgr": None,
+        },
+        {
+            "id": "EMP0004",
+            "name": "Irene IC Member",
+            "email": "irene@company.com",
+            "role": "ic_member",
+            "mgr": None,
+        },
+        # Legacy EMP001 aliases
         {
             "id": "EMP001",
             "name": "Alice Employee",
