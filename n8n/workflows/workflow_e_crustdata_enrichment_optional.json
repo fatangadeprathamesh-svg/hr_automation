@@ -72,7 +72,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/enrichments",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/enrichments",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

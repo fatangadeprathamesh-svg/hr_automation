@@ -360,6 +360,19 @@ docker build -t hr-audit-backend backend/
 docker run -p 8000:8000 hr-audit-backend
 ```
 
+### Option D: Connect n8n Workflow Automation (`n8n/workflows/`)
+
+Five n8n workflow blueprints are pre-built in [`n8n/workflows/`](n8n/workflows):
+1. **Workflow A (`workflow_a_import_and_audit.json`)** — Feed ingestion (`/imports`) to deterministic audit execution (`/audit-runs`).
+2. **Workflow B (`workflow_b_flag_to_notification.json`)** — Deduplicated, zero-PII notification dispatch (`/notifications/check-dedup`, `/notifications/dispatch`).
+3. **Workflow C (`workflow_c_correction_to_decision_re_audit.json`)** — Correction submission alert & post-approval re-audit trigger.
+4. **Workflow D (`workflow_d_submission_to_export.json`)** — 5-step controlled export & payroll reconciliation pipeline.
+5. **Workflow E (`workflow_e_crustdata_enrichment_optional.json`)** — Optional external enrichment sidecar.
+
+Import those JSON files into your local or cloud **n8n** instance and set two n8n environment variables:
+- `HR_AUDIT_BACKEND_URL` = your local or deployed backend URL (e.g. `https://hr-audit-backend.onrender.com`, defaults to `http://backend:8000` in Docker)
+- `N8N_SERVICE_API_KEY` = matching backend service key (`X-Service-Key` header)
+
 ---
 
 ## 12. Project Team Contact

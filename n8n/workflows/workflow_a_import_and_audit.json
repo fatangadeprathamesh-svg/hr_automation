@@ -26,7 +26,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/imports",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/imports",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -98,7 +98,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/audit-runs",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/audit-runs",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -142,7 +142,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://localhost:5678/webhook/trigger-notification",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL || \"http://localhost:5678\" }}/webhook/trigger-notification",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={\n  \"employee_id\": \"{{ $json.employee_id }}\",\n  \"period\": \"{{ $json.period }}\",\n  \"actionable_count\": {{ $json.blocking_count + $json.warning_count }},\n  \"blocking_count\": {{ $json.blocking_count }}\n}"

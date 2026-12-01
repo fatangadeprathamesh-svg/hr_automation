@@ -26,7 +26,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/exports",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/exports",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -63,7 +63,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/exports/deliver-destination",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/exports/deliver-destination",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -117,7 +117,7 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "=http://backend:8000/exports/{{ $('Step 2: Validate Schema & Totals').item.json.export_run_id }}",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/exports/{{ $('Step 2: Validate Schema & Totals').item.json.export_run_id }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

@@ -55,7 +55,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/audit-runs",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/audit-runs",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

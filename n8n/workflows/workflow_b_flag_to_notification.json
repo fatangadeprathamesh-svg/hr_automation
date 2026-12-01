@@ -26,7 +26,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/notifications/check-dedup",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/notifications/check-dedup",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -69,7 +69,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://backend:8000/notifications/dispatch",
+        "url": "={{ $env.HR_AUDIT_BACKEND_URL || \"http://backend:8000\" }}/notifications/dispatch",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
