@@ -3,7 +3,10 @@
 > An employee-centric, deterministic, privacy-first month-end audit and compliance platform designed to eliminate payroll discrepancies, expense errors, and compliance blockers before monthly financial close.
 
 > [!TIP]
-> ### 🏆 Quick Login Credentials for Judges & Evaluators
+> ### 🏆 Live Demo & Quick Login Credentials for Judges & Evaluators
+> - **Live Web App (Single Link — Frontend + Backend):** **https://hr-audit-backend.onrender.com**
+> - **Local Dev URL:** `http://localhost:3000/login`
+>
 > All visitors start at **`/login`**. Use any of the 4 pre-seeded role accounts below (or click the **Quick Persona Pre-fills** buttons on the login card), enter the password, and verify with the **DEV OTP code `123456`**:
 >
 > | Role | Email | Password | DEV OTP Code | Landing Page After Login |
@@ -13,7 +16,8 @@
 > | **HR Admin** (Carol HR Admin) | `carol@company.com` | `Password123!` | `123456` | `/hr` |
 > | **IC Member** (Irene IC Member) | `irene@company.com` | `Password123!` | `123456` | `/duties` *(POSH isolated)* |
 >
-> **3-Step Walkthrough:** Open `http://localhost:3000/login` $\rightarrow$ Pick a persona (or enter email + `Password123!`) $\rightarrow$ Enter OTP **`123456`** on the verification screen.
+> **3-Step Walkthrough:** Open **https://hr-audit-backend.onrender.com** $\rightarrow$ Pick a persona (or enter email + `Password123!`) $\rightarrow$ Enter OTP **`123456`** on the verification screen.
+> *(Note: Hosted on Render's Free plan — if the site was idle, the first load may take ~30 seconds to wake up.)*
 
 ---
 
@@ -337,12 +341,13 @@ Click the link below to deploy both the Python FastAPI backend and Vite React fr
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/fatangadeprathamesh-svg/hr_automation)
 
+**Live Deployed Application:** **https://hr-audit-backend.onrender.com**
+
 **Direct Deployment URL:**  
 `https://render.com/deploy?repo=https://github.com/fatangadeprathamesh-svg/hr_automation`
 
 Render will automatically provision:
-- **`hr-audit-backend`**: FastAPI REST Web Service running on Python 3.11 with SQLite / PostgreSQL support.
-- **`hr-audit-frontend`**: React 18 SPA static site with automatic client-side routing rewrites (`/index.html`) connected to the backend.
+- **`hr-audit-backend`**: Unified Python 3.11 + Node build service (`render.yaml`) that builds the React 18 SPA (`frontend/dist`) and serves both the frontend UI and FastAPI REST API from **one single URL** (`https://hr-audit-backend.onrender.com`).
 
 ### Option B: Deploy Frontend to Vercel
 
