@@ -2,6 +2,19 @@
 
 > An employee-centric, deterministic, privacy-first month-end audit and compliance platform designed to eliminate payroll discrepancies, expense errors, and compliance blockers before monthly financial close.
 
+> [!TIP]
+> ### 🏆 Quick Login Credentials for Judges & Evaluators
+> All visitors start at **`/login`**. Use any of the 4 pre-seeded role accounts below (or click the **Quick Persona Pre-fills** buttons on the login card), enter the password, and verify with the **DEV OTP code `123456`**:
+>
+> | Role | Email | Password | DEV OTP Code | Landing Page After Login |
+> |:---|:---|:---:|:---:|:---|
+> | **Employee** (Alice Employee) | `alice@company.com` | `Password123!` | `123456` | `/employee` |
+> | **Manager** (Bob Manager) | `bob@company.com` | `Password123!` | `123456` | `/manager` |
+> | **HR Admin** (Carol HR Admin) | `carol@company.com` | `Password123!` | `123456` | `/hr` |
+> | **IC Member** (Irene IC Member) | `irene@company.com` | `Password123!` | `123456` | `/duties` *(POSH isolated)* |
+>
+> **3-Step Walkthrough:** Open `http://localhost:3000/login` $\rightarrow$ Pick a persona (or enter email + `Password123!`) $\rightarrow$ Enter OTP **`123456`** on the verification screen.
+
 ---
 
 ## 1. Executive Summary & Core Principles
@@ -70,6 +83,7 @@ Unlike traditional surveillance tools or subjective grading algorithms, this sys
 | **Sprint 12**| Enterprise RBAC & Duties | 4 discrete roles (Employee, Manager, HR Admin, IC Member), role-scoped navigation, IC Member POSH isolation, 12 statutory duties hub. |
 | **Sprint 13**| UI/UX Centering & Theme | Graphite & Ice Blue theme tokens, symmetrical layout centering, accessible eye toggle for passwords, auto-dismissing role notices. |
 | **Sprint 14**| Data Sync & Latency Fix | Resolved `EMP0001` vs `EMP001` mapping, fixed Manager crash, optimized SQL aggregations (slashed query time from 4.4s to 0.39s), eliminated tab-switching delay with throttled background refresh. |
+| **Sprint 15**| Auth Hardening & Real Contacts | Login-first `sessionStorage` sessions validated via `GET /api/auth/me`, strict role routing & `strictPort: 3000`, backend `DEV_OTP_CODE=123456` single source of truth, and centralized MIT Academy of Engineering team contact config. |
 
 ---
 
@@ -216,16 +230,22 @@ Open **`http://localhost:3000`** in your browser. Visitors always start at **`/l
 
 ---
 
-## 7. Demo Accounts & Personas Matrix
+## 7. Demo Accounts, Password & OTP Guide (For Judges)
 
-| Role | Persona Name | Linked ID | Email | Password | Allowed Dashboards & Permissions |
-|:---|:---|:---:|:---|:---:|:---|
-| **Employee** | Alice Employee | `EMP0001` | `alice@company.com` | `Password123!` | `/employee`, `/duties` (own tasks). View personal readiness (90.9%), review 7 flags, submit corrections. |
-| **Manager** | Bob Manager | `EMP0002` | `bob@company.com` | `Password123!` | `/manager`, `/duties`, `/audit-log`. Review direct reports (24 team members, 96.1% readiness), approve/reject corrections. |
-| **HR Admin** | Carol HR Admin | `EMP0003` | `carol@company.com` | `Password123!` | `/hr`, `/data-import`, `/audit-log`, `/duties`. Full org metrics (304 employees), master CSV ingestion, dual export. |
-| **IC Member** | Irene IC Member | `EMP0004` | `irene@company.com` | `Password123!` | `/duties`, `/duties/posh`. Strictly isolated to POSH inquiry registers, complaints, and annual reports. |
+Every visitor opens at **`/login`**. Sessions are stored per browser tab (`sessionStorage`) and validated against `GET /api/auth/me`.
 
-*Note: In DEV mode (`ENVIRONMENT=development` or `APP_ENV=dev`), the OTP verification code is always fixed to `123456` (configured via `DEV_OTP_CODE` in `backend/.env`) and displayed in the verification banner. Outside DEV mode, the system generates a random expiring 6-digit OTP, hides the DEV banner, and never includes OTP codes in API responses or logs. In development mode, the TopBar persona switcher dropdown also allows instantaneous role switching.*
+| Role | Persona Name | Linked ID | Email | Password | DEV OTP Code | Allowed Dashboards & Permissions |
+|:---|:---|:---:|:---|:---:|:---:|:---|
+| **Employee** | Alice Employee | `EMP0001` | `alice@company.com` | `Password123!` | `123456` | `/employee`, `/duties` (own tasks). View personal readiness, review flags, submit corrections. |
+| **Manager** | Bob Manager | `EMP0002` | `bob@company.com` | `Password123!` | `123456` | `/manager`, `/duties`, `/audit-log`. Review direct reports, approve/reject corrections. |
+| **HR Admin** | Carol HR Admin | `EMP0003` | `carol@company.com` | `Password123!` | `123456` | `/hr`, `/data-import`, `/audit-log`, `/duties`. Full org metrics, master CSV ingestion, dual export. |
+| **IC Member** | Irene IC Member | `EMP0004` | `irene@company.com` | `Password123!` | `123456` | `/duties`, `/duties/posh`. Strictly isolated to POSH inquiry registers, complaints, and annual reports. |
+
+*(Legacy email aliases `alice@example.com`, `bob.manager@example.com`, `carol.hr@example.com`, and `irene.ic@example.com` also use the same password `Password123!` and OTP `123456` in DEV mode.)*
+
+- **How OTP works in DEV mode (`ENVIRONMENT=development` or `APP_ENV=dev`):** The backend reads `DEV_OTP_CODE` from `backend/.env` (default **`123456`**) as the single source of truth, displays **`123456`** in the verification banner, and returns the same code on **Resend code**.
+- **How OTP works outside DEV mode (`ENVIRONMENT=production` or `APP_ENV=production`):** The system generates a random expiring 6-digit code, hides the DEV banner, never logs or exposes any OTP code in API responses, and rejects `123456`.
+- **Role Switching:** Once logged in during development mode, you can also switch personas from the TopBar dropdown, or sign out to test another persona from `/login`.
 
 ---
 
@@ -234,10 +254,12 @@ Open **`http://localhost:3000`** in your browser. Visitors always start at **`/l
 | Method | Endpoint | Access Role | Description |
 |:---|:---|:---:|:---|
 | **Authentication** | | | |
-| `POST` | `/auth/login` | Public | Email and password login challenge. |
-| `POST` | `/auth/verify-otp` | Public | Validates 6-digit OTP code and mints session token. |
-| `GET` | `/auth/me` | Authenticated | Returns current authenticated persona profile and role. |
-| `POST` | `/auth/logout` | Authenticated | Invalidates authentication cookies/tokens. |
+| `GET` | `/api/auth/mode` | Public | Reports DEV auth mode status (returns `dev_code` in DEV mode only). |
+| `POST` | `/api/auth/login` | Public | Email and password login challenge. |
+| `POST` | `/api/auth/verify-otp` | Public | Validates 6-digit OTP code (`123456` in DEV mode) and mints JWT + httpOnly cookie. |
+| `POST` | `/api/auth/resend-otp` | Public | Issues/refreshes OTP respecting 60-second cooldown. |
+| `GET` | `/api/auth/me` | Authenticated | Validates token/cookie and returns authoritative persona profile & role. |
+| `POST` | `/api/auth/logout` | Authenticated | Clears session cookie and client session state. |
 | **Audit & Readiness** | | | |
 | `GET` | `/api/audit/periods` | Authenticated | Returns list of available audit periods (e.g. `2026-10`). |
 | `GET` | `/employees/me/readiness` | Employee | Returns personal audit readiness percentage, blockers, and flags. |
@@ -285,13 +307,21 @@ Open **`http://localhost:3000`** in your browser. Visitors always start at **`/l
 Execute the automated system verification tests at any time:
 
 ```powershell
-# 1. Run Comprehensive System Verification (Readiness, Manager, HR, Sync, POSH)
+# 1. Run Backend Auth, OTP, Consent & RBAC Tests
+$env:PYTHONPATH="C:\Users\Dell\Downloads\hr-self-audit;C:\Users\Dell\Downloads\hr-self-audit\backend"
+.\backend\venv\Scripts\python.exe -m pytest backend\tests\test_stage6_auth.py backend\tests\test_cookie_consent.py backend\tests\test_dev_auth_and_sync.py backend\tests\test_role_rbac_and_sync.py -v
+
+# 2. Run Frontend Session/Auth & Cookie Consent Tests
+npm --prefix frontend run test:auth
+npm --prefix frontend run test:consent
+
+# 3. Run Comprehensive System Verification (Readiness, Manager, HR, Sync, POSH)
 python backend/tests/verify_all.py
 
-# 2. Run Master Dataset Precision & Recall Verification
+# 4. Run Master Dataset Precision & Recall Verification
 python backend/tests/test_dataset_verification.py
 
-# 3. Build Frontend Production Bundle
+# 5. Build Frontend Production Bundle
 npm --prefix frontend run build
 ```
 
