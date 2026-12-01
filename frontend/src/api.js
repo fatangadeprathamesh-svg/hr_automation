@@ -1,7 +1,7 @@
 // Unified API & Mock Service Layer for Month-End HR Self-Audit Assistant
 
 const getApiBase = () => {
-  let envBase = import.meta.env.VITE_API_BASE;
+  let envBase = import.meta?.env?.VITE_API_BASE;
   if (envBase) {
     if (!envBase.startsWith("http://") && !envBase.startsWith("https://")) {
       envBase = `https://${envBase}`;
@@ -78,17 +78,56 @@ export function getRoleHome(role) {
     case "ic_member":
       return "/duties";
     default:
-      return "/employee";
+      return "/login";
   }
 }
 
-// State stored in memory/localStorage for session persistence
+// Tab-scoped session state (sessionStorage + memory only; never persisted in localStorage)
 let currentPersona = null;
 let currentToken = null;
-let devMode = true;
+let _periodsCache = null;
+let _periodsCacheTime = 0;
+
+function hasSessionStorage() {
+  return typeof sessionStorage !== "undefined";
+}
+
+function hasLocalStorage() {
+  return typeof localStorage !== "undefined";
+}
+
+export function purgeLegacyLocalSessionKeys() {
+  if (!hasLocalStorage()) return;
+  try {
+    localStorage.removeItem("hr_auth_token");
+    localStorage.removeItem("hr_current_persona");
+  } catch (_) {}
+}
+
+// Purge any leftover tokens/personas from earlier localStorage builds immediately on load
+purgeLegacyLocalSessionKeys();
+
+export function invalidatePeriodsCache() {
+  _periodsCache = null;
+  _periodsCacheTime = 0;
+}
+
+export function invalidateAllCaches() {
+  invalidatePeriodsCache();
+  mockFlagsState = [...initialMockFlags];
+}
+
+function dispatchAuthEvent(eventName, detail = {}) {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    try {
+      window.dispatchEvent(new CustomEvent(eventName, { detail }));
+    } catch (_) {}
+  }
+}
 
 // Helper to check preferences consent
 function canPersistPreferences() {
+  if (!hasLocalStorage()) return false;
   try {
     const raw = localStorage.getItem('hr_cookie_consent');
     if (!raw) return false;
@@ -102,7 +141,9 @@ function canPersistPreferences() {
 // Initialize theme from storage (prefers persistent if allowed, else session; dark is default)
 export function getSavedTheme() {
   try {
-    return localStorage.getItem("hr_theme") || sessionStorage.getItem("hr_theme") || "dark";
+    const fromLocal = hasLocalStorage() ? localStorage.getItem("hr_theme") : null;
+    const fromSession = hasSessionStorage() ? sessionStorage.getItem("hr_theme") : null;
+    return fromLocal || fromSession || "dark";
   } catch (_) {
     return "dark";
   }
@@ -113,95 +154,136 @@ export function saveTheme(theme) {
     if (canPersistPreferences()) {
       localStorage.setItem("hr_theme", theme);
     } else {
-      sessionStorage.setItem("hr_theme", theme);
-      localStorage.removeItem("hr_theme");
+      if (hasSessionStorage()) sessionStorage.setItem("hr_theme", theme);
+      if (hasLocalStorage()) localStorage.removeItem("hr_theme");
     }
   } catch (_) {}
 
-  if (theme === "dark") {
-    document.documentElement.classList.add("dark");
-  } else {
-    document.documentElement.classList.remove("dark");
+  if (typeof document !== "undefined") {
+    if (theme === "dark") {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
   }
 }
 
 export function setPersona(persona) {
-  if (persona) {
+  purgeLegacyLocalSessionKeys();
+  if (persona && persona.role) {
     currentPersona = persona;
-    localStorage.setItem("hr_current_persona", JSON.stringify(persona));
-    // Synchronize dev authentication token to active persona role
-    const devToken = `DEV_TOKEN_${persona.id}_${persona.role}`;
-    setToken(devToken);
+    if (hasSessionStorage()) {
+      try {
+        sessionStorage.setItem("hr_current_persona", JSON.stringify(persona));
+      } catch (_) {}
+    }
+    dispatchAuthEvent("hr_auth_change", { authenticated: Boolean(getToken()), persona });
   } else {
     currentPersona = null;
-    localStorage.removeItem("hr_current_persona");
+    if (hasSessionStorage()) {
+      try {
+        sessionStorage.removeItem("hr_current_persona");
+      } catch (_) {}
+    }
     setToken(null);
+    dispatchAuthEvent("hr_auth_change", { authenticated: false, persona: null });
   }
 }
 
 export function getCurrentPersona() {
   if (currentPersona) return currentPersona;
-  const saved = localStorage.getItem("hr_current_persona");
-  if (saved) {
-    try {
-      currentPersona = JSON.parse(saved);
-      return currentPersona;
-    } catch (_) {}
-  }
+  if (!hasSessionStorage()) return null;
+  try {
+    const saved = sessionStorage.getItem("hr_current_persona");
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && parsed.role) {
+        currentPersona = parsed;
+        return currentPersona;
+      }
+    }
+  } catch (_) {}
   return null;
 }
 
 export function setToken(token) {
+  purgeLegacyLocalSessionKeys();
   currentToken = token || null;
-  if (token) {
-    localStorage.setItem("hr_auth_token", token);
-  } else {
-    localStorage.removeItem("hr_auth_token");
-  }
+  if (!hasSessionStorage()) return;
+  try {
+    if (token) {
+      sessionStorage.setItem("hr_auth_token", token);
+    } else {
+      sessionStorage.removeItem("hr_auth_token");
+    }
+  } catch (_) {}
 }
 
 export function getToken() {
-  const p = getCurrentPersona();
-  if (!p) {
-    try {
-      const stored = localStorage.getItem("hr_auth_token");
-      if (stored) return stored;
-    } catch (_) {}
-    return null;
-  }
-
-  // Active persona exists.
-  const expectedDevToken = `DEV_TOKEN_${p.id}_${p.role}`;
-  let token = currentToken;
-  if (!token) {
-    try {
-      token = localStorage.getItem("hr_auth_token");
-    } catch (_) {}
-  }
-
-  // If no token exists, or if token is a dev token that does NOT match the active persona:
-  if (!token || token.startsWith("DEV_TOKEN_")) {
-    if (token !== expectedDevToken) {
-      token = expectedDevToken;
-      setToken(token);
+  if (currentToken) return currentToken;
+  if (!hasSessionStorage()) return null;
+  try {
+    const stored = sessionStorage.getItem("hr_auth_token");
+    if (stored) {
+      currentToken = stored;
+      return currentToken;
     }
-  }
-
-  return token;
+  } catch (_) {}
+  return null;
 }
 
 export function isAuthenticated() {
-  return Boolean(getToken() && getCurrentPersona());
+  const token = getToken();
+  const persona = getCurrentPersona();
+  return Boolean(token && persona && persona.role);
+}
+
+export function clearSession({ reason = "logout" } = {}) {
+  currentToken = null;
+  currentPersona = null;
+  invalidateAllCaches();
+  purgeLegacyLocalSessionKeys();
+  if (hasSessionStorage()) {
+    try {
+      sessionStorage.removeItem("hr_auth_token");
+      sessionStorage.removeItem("hr_current_persona");
+    } catch (_) {}
+  }
+  dispatchAuthEvent("hr_auth_logout", { reason });
+  dispatchAuthEvent("hr_auth_change", { authenticated: false, persona: null, reason });
+}
+
+export async function switchPersonaSession(persona) {
+  if (!persona || !persona.id || !persona.role) return;
+  invalidateAllCaches();
+  const devToken = `DEV_TOKEN_${persona.id}_${persona.role}`;
+  setToken(devToken);
+  setPersona(persona);
 }
 
 export function getAuthHeaders(token = null, persona = null) {
-  const p = persona || getCurrentPersona();
   const headers = { "Content-Type": "application/json" };
-  const effectiveToken = token || getToken() || (p ? `DEV_TOKEN_${p.id}_${p.role}` : "");
+  const effectiveToken = token || getToken();
   if (effectiveToken) {
     headers["Authorization"] = `Bearer ${effectiveToken}`;
   }
   return headers;
+}
+
+export function handleAuthHttpFailure(status, detail = "") {
+  if (status === 401 || status === 403) {
+    const msg =
+      status === 401
+        ? `Authentication required (401): ${detail || "Session invalid or expired"}`
+        : `Forbidden (403): ${detail || "You do not have permission to perform this action"}`;
+    clearSession({ reason: status === 401 ? "unauthorized" : "forbidden" });
+    dispatchAuthEvent("hr_auth_unauthorized", { status, message: msg });
+    const err = new Error(msg);
+    err.isAuthFailure = true;
+    err.status = status;
+    notifyApiError(err);
+    throw err;
+  }
 }
 
 let lastApiError = null;
@@ -284,14 +366,10 @@ export async function apiFetch(path, options = {}) {
       }
     }
 
-    let err;
-    if (res.status === 401) {
-      err = new Error(`Authentication required (401): ${detail || 'Session invalid or expired'}`);
-    } else if (res.status === 403) {
-      err = new Error(`Forbidden (403): ${detail || 'You do not have permission to perform this action'}`);
-    } else {
-      err = new Error(`Server returned ${res.status}: ${detail || res.statusText}`);
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status, detail);
     }
+    const err = new Error(`Server returned ${res.status}: ${detail || res.statusText}`);
     notifyApiError(err);
     throw err;
   }
@@ -423,6 +501,18 @@ const mockAuditLogs = [
 // AUTHENTICATION APIS
 // -------------------------------------------------------------
 
+export async function getAuthMode() {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/mode`, {
+      credentials: "include",
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (_) {}
+  return { is_dev: false };
+}
+
 export async function login({ email, password, fullName = "", isSignUp = false }) {
   if (USE_MOCK) {
     await new Promise((r) => setTimeout(r, 350));
@@ -437,6 +527,7 @@ export async function login({ email, password, fullName = "", isSignUp = false }
       message: isSignUp ? "Account created. Verification code sent." : "One-time passcode sent to your email.",
       email,
       dev_code: "123456",
+      is_dev: true,
       isDev: true,
       persona,
     };
@@ -459,35 +550,21 @@ export async function login({ email, password, fullName = "", isSignUp = false }
       return await res.json();
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Authentication failed.");
+    const apiErr = new Error(err.detail || "Authentication failed.");
+    apiErr.isApiError = true;
+    throw apiErr;
   } catch (e) {
-    if (e.message && (e.message.includes("Invalid") || e.message.includes("Rate limit") || e.message.includes("already exists") || e.message.includes("Password"))) {
+    if (e.isApiError) {
       throw e;
     }
-    console.warn("Auth endpoint offline, using dev persona login:", e);
+    throw new Error(`Cannot reach the server at ${API_BASE}. Is the backend running?`);
   }
-
-  // Graceful offline dev fallback
-  let persona = PERSONAS.EMP001;
-  if (email.toLowerCase().includes("bob") || email.toLowerCase().includes("manager")) {
-    persona = PERSONAS.MGR001;
-  } else if (email.toLowerCase().includes("carol") || email.toLowerCase().includes("hr")) {
-    persona = PERSONAS.HR001;
-  }
-  return {
-    success: true,
-    message: isSignUp ? "Account created. Verification code sent." : "One-time passcode sent to your email.",
-    email,
-    dev_code: "123456",
-    isDev: true,
-    persona,
-  };
 }
 
 export async function verifyOtp({ email, code }) {
   if (USE_MOCK) {
     await new Promise((r) => setTimeout(r, 400));
-    if (code !== "123456" && code !== "999999") {
+    if (code !== "123456") {
       throw new Error("Invalid verification code. Please check and try again.");
     }
 
@@ -496,11 +573,14 @@ export async function verifyOtp({ email, code }) {
       persona = PERSONAS.MGR001;
     } else if (email && (email.toLowerCase().includes("carol") || email.toLowerCase().includes("hr"))) {
       persona = PERSONAS.HR001;
+    } else if (email && email.toLowerCase().includes("irene")) {
+      persona = PERSONAS.EMP0004;
     }
 
-    setPersona(persona);
+    invalidateAllCaches();
     const token = `DEV_TOKEN_${persona.id}_${persona.role}`;
     setToken(token);
+    setPersona(persona);
 
     return {
       success: true,
@@ -520,6 +600,7 @@ export async function verifyOtp({ email, code }) {
 
     if (res.ok) {
       const data = await res.json();
+      invalidateAllCaches();
       if (data.token) {
         setToken(data.token);
       }
@@ -529,35 +610,15 @@ export async function verifyOtp({ email, code }) {
       return data;
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Invalid verification code.");
+    const apiErr = new Error(err.detail || "Invalid verification code.");
+    apiErr.isApiError = true;
+    throw apiErr;
   } catch (e) {
-    if (e.message && (e.message.includes("Invalid") || e.message.includes("expired") || e.message.includes("Maximum") || e.message.includes("Rate limit"))) {
+    if (e.isApiError) {
       throw e;
     }
-    console.warn("Auth verification endpoint offline, using dev persona OTP:", e);
+    throw new Error(`Cannot reach the server at ${API_BASE}. Is the backend running?`);
   }
-
-  if (code !== "123456" && code !== "999999") {
-    throw new Error("Invalid verification code. Please check and try again.");
-  }
-
-  let persona = PERSONAS.EMP001;
-  if (email && (email.toLowerCase().includes("bob") || email.toLowerCase().includes("manager"))) {
-    persona = PERSONAS.MGR001;
-  } else if (email && (email.toLowerCase().includes("carol") || email.toLowerCase().includes("hr"))) {
-    persona = PERSONAS.HR001;
-  }
-
-  setPersona(persona);
-  const token = `DEV_TOKEN_${persona.id}_${persona.role}`;
-  setToken(token);
-
-  return {
-    success: true,
-    token,
-    persona,
-    role: persona.role,
-  };
 }
 
 export async function resendOtp({ email }) {
@@ -567,6 +628,7 @@ export async function resendOtp({ email }) {
       success: true,
       message: "A new verification code has been sent to your email.",
       email,
+      is_dev: true,
       dev_code: "123456",
     };
   }
@@ -583,18 +645,14 @@ export async function resendOtp({ email }) {
       return await res.json();
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Unable to resend OTP at this time.");
+    const apiErr = new Error(err.detail || "Unable to resend OTP at this time.");
+    apiErr.isApiError = true;
+    throw apiErr;
   } catch (e) {
-    if (e.message && (e.message.includes("cooldown") || e.message.includes("wait") || e.message.includes("Rate limit"))) {
+    if (e.isApiError) {
       throw e;
     }
-    console.warn("Resend OTP endpoint offline, using dev fallback:", e);
-    return {
-      success: true,
-      message: "DEV mode: Code resent (123456).",
-      email,
-      dev_code: "123456",
-    };
+    throw new Error(`Cannot reach the server at ${API_BASE}. Is the backend running?`);
   }
 }
 
@@ -602,9 +660,10 @@ export async function googleSignIn({ credential }) {
   if (USE_MOCK) {
     await new Promise((r) => setTimeout(r, 400));
     const persona = PERSONAS.EMP001;
-    setPersona(persona);
+    invalidateAllCaches();
     const token = `DEV_TOKEN_${persona.id}_${persona.role}`;
     setToken(token);
+    setPersona(persona);
     return { success: true, token, persona, role: persona.role };
   }
 
@@ -618,6 +677,7 @@ export async function googleSignIn({ credential }) {
 
     if (res.ok) {
       const data = await res.json();
+      invalidateAllCaches();
       if (data.token) {
         setToken(data.token);
       }
@@ -627,29 +687,73 @@ export async function googleSignIn({ credential }) {
       return data;
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Google Sign-In failed.");
+    const apiErr = new Error(err.detail || "Google Sign-In failed.");
+    apiErr.isApiError = true;
+    throw apiErr;
   } catch (e) {
-    if (e.message && (e.message.includes("token") || e.message.includes("credential"))) {
+    if (e.isApiError) {
       throw e;
     }
-    console.warn("Google Sign-In backend offline, using dev fallback:", e);
-    const persona = PERSONAS.EMP001;
-    setPersona(persona);
-    const token = `DEV_TOKEN_${persona.id}_${persona.role}`;
-    setToken(token);
-    return { success: true, token, persona, role: persona.role };
+    throw new Error(`Cannot reach the server at ${API_BASE}. Is the backend running?`);
   }
 }
 
 export async function logout() {
+  clearSession({ reason: "logout" });
   try {
     await fetch(`${API_BASE}/api/auth/logout`, {
       method: "POST",
       credentials: "include",
     });
   } catch (_) {}
-  setToken(null);
-  setPersona(null);
+}
+
+export async function validateSession() {
+  purgeLegacyLocalSessionKeys();
+  const token = getToken();
+  if (!token) {
+    clearSession({ reason: "no_token" });
+    // Ensure any stale httpOnly cookie from a closed browser tab cannot survive
+    try {
+      fetch(`${API_BASE}/api/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
+    } catch (_) {}
+    return { valid: false, reason: "no_token" };
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/me`, {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      clearSession({ reason: res.status === 401 || res.status === 403 ? "unauthorized" : "invalid_session" });
+      try {
+        fetch(`${API_BASE}/api/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
+      } catch (_) {}
+      return { valid: false, reason: "invalid_token", status: res.status };
+    }
+
+    const me = await res.json();
+    const existing = getCurrentPersona();
+    const verifiedPersona = {
+      id: me.actor_id,
+      name: me.full_name || existing?.name || me.actor_id,
+      email: me.email || existing?.email || "",
+      role: me.role,
+      department: me.department || existing?.department || "",
+    };
+    setPersona(verifiedPersona);
+    return { valid: true, persona: verifiedPersona, me };
+  } catch (err) {
+    clearSession({ reason: "unreachable" });
+    const message = `Cannot reach the server at ${API_BASE}. Is the backend running?`;
+    notifyApiError(new Error(message));
+    return { valid: false, reason: "unreachable", message };
+  }
 }
 
 export async function getAuthMe() {
@@ -688,6 +792,9 @@ export async function fetchReadiness(period = "2026-10") {
       headers: getAuthHeaders(),
       credentials: "include",
     });
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     if (res.ok) {
       const data = await res.json();
       if (data.is_linked === false) {
@@ -778,6 +885,7 @@ export async function fetchReadiness(period = "2026-10") {
       };
     }
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     console.warn("Backend API offline or error loading readiness:", e);
   }
 
@@ -836,9 +944,13 @@ export async function submitCorrection(payload) {
     if (res.ok) {
       return res.json();
     }
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Failed to submit correction");
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     if (e.message && (e.message.includes("409") || e.message.toLowerCase().includes("conflict") || e.message.toLowerCase().includes("stale"))) {
       throw e;
     }
@@ -880,9 +992,13 @@ export async function submitMonthEnd(period = "2026-10") {
     if (res.ok) {
       return res.json();
     }
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Submission gate failed");
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     if (e.message && (e.message.toLowerCase().includes("rejected") || e.message.toLowerCase().includes("blocking") || e.message.toLowerCase().includes("gate"))) {
       throw e;
     }
@@ -977,6 +1093,7 @@ export async function fetchPendingCorrections() {
       items: mappedItems,
     };
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     console.warn("Could not fetch manager queue:", e);
     return {
       pending_count: 0,
@@ -1018,9 +1135,13 @@ export async function decideCorrection(correctionId, decision, managerReason) {
     if (res.ok) {
       return res.json();
     }
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Decision failed");
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     if (e.message && (e.message.includes("409") || e.message.toLowerCase().includes("stale") || e.message.toLowerCase().includes("conflict") || e.message.toLowerCase().includes("forbidden"))) {
       throw e;
     }
@@ -1139,6 +1260,7 @@ export async function fetchHRMetrics(period = "2026-10") {
     const data = await apiFetch(`/api/audit/hr-metrics?period=${period}`);
     return data;
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     console.warn("Could not fetch real HR metrics:", e);
     try {
       const list = await apiFetch(`/submissions?period=${period}`);
@@ -1211,6 +1333,7 @@ export async function fetchSubmissions(period = "2026-10") {
       hr_return_reason: p.hr_return_reason,
     }));
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     console.warn("Could not fetch submissions:", e);
     return [];
   }
@@ -1244,9 +1367,13 @@ export async function decideSubmission(snapshotId, decision, hrReason, assignedO
     if (res.ok) {
       return res.json();
     }
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Decision failed");
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     if (e.message && e.message.toLowerCase().includes("forbidden")) {
       throw e;
     }
@@ -1291,9 +1418,13 @@ export async function createExportPack(snapshotId, exportType = "PDF_JSON_PACK")
     if (res.ok) {
       return res.json();
     }
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Failed to generate export");
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     console.warn("Backend API offline, serving mock export pack:", e);
     return {
       export_run_id: `EXP-RUN-${Math.floor(10000 + Math.random() * 90000)}`,
@@ -1326,14 +1457,6 @@ export async function rerunAudit(period = null) {
   });
 }
 
-let _periodsCache = null;
-let _periodsCacheTime = 0;
-
-export function invalidatePeriodsCache() {
-  _periodsCache = null;
-  _periodsCacheTime = 0;
-}
-
 export async function fetchAuditPeriods(forceRefresh = false) {
   const now = Date.now();
   if (!forceRefresh && _periodsCache && (now - _periodsCacheTime < 30000)) {
@@ -1345,6 +1468,7 @@ export async function fetchAuditPeriods(forceRefresh = false) {
     _periodsCacheTime = now;
     return data;
   } catch (e) {
+    if (e.isAuthFailure) throw e;
     if (_periodsCache) return _periodsCache;
     return { periods: ['2026-10'], default_period: '2026-10' };
   }
@@ -1380,10 +1504,14 @@ export async function explainFlagAI(flag) {
         credentials: "include",
         body: JSON.stringify(payload),
       });
+      if (res.status === 401 || res.status === 403) {
+        handleAuthHttpFailure(res.status);
+      }
       if (res.ok) {
         return await res.json();
       }
     } catch (e) {
+      if (e.isAuthFailure) throw e;
       console.warn("AI explainer backend offline, using client fallback:", e);
     }
   }
@@ -1421,10 +1549,14 @@ export async function draftCorrectionAI(flag, userNotes = "") {
         credentials: "include",
         body: JSON.stringify(payload),
       });
+      if (res.status === 401 || res.status === 403) {
+        handleAuthHttpFailure(res.status);
+      }
       if (res.ok) {
         return await res.json();
       }
     } catch (e) {
+      if (e.isAuthFailure) throw e;
       console.warn("AI correction draft backend offline, using client fallback:", e);
     }
   }
@@ -1487,6 +1619,9 @@ export async function getUploadStatus(uploadId) {
       headers: getAuthHeaders(),
       credentials: "include",
     });
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     if (!res.ok) {
       throw new Error(`Failed to fetch upload status: HTTP ${res.status}`);
     }
@@ -1512,6 +1647,9 @@ export async function getRejectedRows(uploadId) {
       headers: getAuthHeaders(),
       credentials: "include",
     });
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     if (!res.ok) {
       throw new Error(`Failed to fetch rejected rows: HTTP ${res.status}`);
     }
@@ -1529,15 +1667,18 @@ export async function getRejectedRows(uploadId) {
 }
 
 export async function downloadRejectedRowsCsv(uploadId) {
-  const token = currentToken;
-  const authHeader = token ? `Bearer ${token}` : `Bearer DEV_TOKEN_HR001_hr_admin`;
+  const token = getToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const url = `${API_BASE}/api/uploads/${uploadId}/rejected?format=csv`;
 
   const res = await fetch(url, {
-    headers: { Authorization: authHeader },
+    headers,
     credentials: "include",
   });
 
+  if (res.status === 401 || res.status === 403) {
+    handleAuthHttpFailure(res.status);
+  }
   if (!res.ok) {
     throw new Error("Failed to download rejected rows CSV.");
   }
@@ -1559,6 +1700,9 @@ export async function getUploadHistory(limit = 50) {
       headers: getAuthHeaders(),
       credentials: "include",
     });
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     if (res.ok) {
       return await res.json();
     }
@@ -1595,6 +1739,9 @@ export async function getMasterRecords(params = {}) {
       headers: getAuthHeaders(),
       credentials: "include",
     });
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     if (res.ok) {
       return await res.json();
     }
@@ -1615,6 +1762,9 @@ export async function getMasterStats() {
       headers: getAuthHeaders(),
       credentials: "include",
     });
+    if (res.status === 401 || res.status === 403) {
+      handleAuthHttpFailure(res.status);
+    }
     if (res.ok) {
       return await res.json();
     }
@@ -1650,10 +1800,14 @@ export async function fetchHrAiSummary(period = "2026-10") {
         credentials: "include",
         body: JSON.stringify({ period }),
       });
+      if (res.status === 401 || res.status === 403) {
+        handleAuthHttpFailure(res.status);
+      }
       if (res.ok) {
         return await res.json();
       }
     } catch (e) {
+      if (e.isAuthFailure) throw e;
       console.warn("AI HR summary backend offline, using client fallback:", e);
     }
   }

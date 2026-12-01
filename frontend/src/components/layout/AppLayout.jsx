@@ -1,14 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import Footer from './Footer';
 import { AlertCircle, X } from 'lucide-react';
+import { isAuthenticated } from '../../api';
 
 export default function AppLayout({ title = 'Month-End HR Self-Audit Assistant', onPersonaChange = null }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [roleNotice, setRoleNotice] = useState(location.state?.roleNotice || null);
+
+  if (!isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
 
   useEffect(() => {
     if (location.state?.roleNotice) {

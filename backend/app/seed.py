@@ -74,9 +74,11 @@ def seed_user_accounts(db: Session):
     for emp in employees:
         existing = db.query(UserAuth).filter(UserAuth.employee_id == emp.employee_id).first()
         if not existing:
-            if emp.employee_id.startswith("HR") or "hr" in emp.email:
+            if emp.employee_id in ("IC001", "EMP0004") or emp.employee_id.startswith("IC") or "irene" in emp.email or ".ic@" in emp.email:
+                role = "ic_member"
+            elif emp.employee_id in ("HR001", "EMP0003") or emp.employee_id.startswith("HR") or "hr" in emp.email:
                 role = "hr_admin"
-            elif emp.employee_id.startswith("MGR") or "manager" in emp.email:
+            elif emp.employee_id in ("MGR001", "EMP0002") or emp.employee_id.startswith("MGR") or "manager" in emp.email:
                 role = "manager"
             else:
                 role = "employee"

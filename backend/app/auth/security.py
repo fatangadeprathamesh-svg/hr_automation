@@ -56,7 +56,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
         expires=max_age_seconds,
         httponly=True,
         samesite="lax",
-        secure=False if settings.ENVIRONMENT == "development" else True,
+        secure=False if settings.is_dev_mode else True,
         path="/",
     )
 
@@ -122,7 +122,7 @@ def get_current_actor(
         )
 
     # Support development persona tokens (used by frontend in dev mode)
-    if settings.ENVIRONMENT == "development" and token.startswith("DEV_TOKEN_"):
+    if settings.is_dev_mode and token.startswith("DEV_TOKEN_"):
         parts = token.split("_")
         if len(parts) >= 4:
             actor_id = parts[2]

@@ -1,7 +1,9 @@
 import React from 'react';
-import { Cookie, ShieldCheck, Sliders, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
+import { Cookie, ShieldCheck, Sliders, CheckCircle2, Lock, RefreshCw, Mail } from 'lucide-react';
 import LegalLayout from './LegalLayout';
 import { SITE_CONFIG } from '../../siteConfig';
+import { CONTACT_CONFIG } from '../../config/contact';
+import ProjectTeamContactBlock from '../../components/common/ProjectTeamContactBlock';
 import { openCookiePreferences } from '../../utils/cookieConsent';
 
 export default function CookiePolicyPage() {
@@ -118,6 +120,14 @@ export default function CookiePolicyPage() {
             Open Cookie Preferences Modal
           </button>
         </div>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-2">
+          <Mail className="w-5 h-5 text-[var(--accent-text)]" />
+          5. {CONTACT_CONFIG.teamLabel}
+        </h2>
+        <ProjectTeamContactBlock />
       </section>
     </LegalLayout>
   );

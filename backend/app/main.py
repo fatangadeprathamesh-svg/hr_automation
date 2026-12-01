@@ -125,7 +125,8 @@ def health_check(db: Session = Depends(get_db)):
         "status": "ok",
         "db": db_status,
         "service": "hr-self-audit-backend",
-        "environment": settings.ENVIRONMENT,
+        "environment": "development" if settings.is_dev_mode else settings.ENVIRONMENT,
+        "is_dev": settings.is_dev_mode,
         "organization_id": settings.ORGANIZATION_ID,
     }
 

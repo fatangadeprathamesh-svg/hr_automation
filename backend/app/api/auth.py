@@ -1,6 +1,7 @@
 from typing import Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
@@ -82,10 +83,12 @@ def resolve_auth_email(db: Session, email: str) -> str:
             alias = "bob.manager@example.com"
         elif prefix in ("carol", "carol.hr"):
             alias = "carol.hr@example.com"
+        elif prefix in ("irene", "irene.ic"):
+            alias = "irene.ic@example.com"
         else:
             alias = f"{prefix}@example.com"
     elif "@example.com" in clean:
-        prefix = clean.split("@")[0].replace(".manager", "").replace(".hr", "")
+        prefix = clean.split("@")[0].replace(".manager", "").replace(".hr", "").replace(".ic", "")
         alias = f"{prefix}@company.com"
 
     if alias and (
@@ -96,6 +99,17 @@ def resolve_auth_email(db: Session, email: str) -> str:
         return alias
 
     return clean
+
+
+@router.get("/mode", status_code=status.HTTP_200_OK)
+def get_auth_mode():
+    """
+    Returns whether DEV mode is active.
+    Only in DEV mode does it include the backend-configured DEV_OTP_CODE.
+    """
+    if settings.is_dev_mode:
+        return {"is_dev": True, "dev_code": settings.dev_otp_code}
+    return {"is_dev": False}
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -157,8 +171,9 @@ def register(req: RegisterRequest, request: Request, db: Session = Depends(get_d
         "success": True,
         "message": "Account created. A 6-digit verification code has been sent to your email.",
         "email": clean_email,
+        "is_dev": settings.is_dev_mode,
     }
-    if settings.ENVIRONMENT == "development":
+    if settings.is_dev_mode:
         resp_data["dev_code"] = code
 
     return resp_data
@@ -204,8 +219,9 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
         "success": True,
         "message": "Credentials verified. One-time passcode sent to your email.",
         "email": req.email.strip().lower(),
+        "is_dev": settings.is_dev_mode,
     }
-    if settings.ENVIRONMENT == "development":
+    if settings.is_dev_mode:
         resp_data["dev_code"] = code
 
     return resp_data
@@ -252,12 +268,19 @@ def verify_otp(
     set_auth_cookie(response, token)
 
     emp = db.query(Employee).filter(Employee.employee_id == user.employee_id).first()
+    dept_map = {
+        "employee": "Engineering",
+        "manager": "Management",
+        "hr_admin": "Human Resources",
+        "hr": "Human Resources",
+        "ic_member": "Internal Committee",
+    }
     persona_data = {
         "id": user.employee_id,
         "name": emp.full_name if emp else user.email.split("@")[0].capitalize(),
         "role": user.role,
         "email": user.email,
-        "department": "Engineering" if user.role == "employee" else ("Management" if user.role == "manager" else "Human Resources"),
+        "department": dept_map.get(user.role, "Engineering"),
     }
 
     return {
@@ -284,12 +307,9 @@ def resend_otp(req: ResendOtpRequest, request: Request, db: Session = Depends(ge
         "success": True,
         "message": "A new verification code has been sent to your email.",
         "email": req.email.strip().lower(),
+        "is_dev": settings.is_dev_mode,
     }
-    if settings.ENVIRONMENT == "development":
-        resp_data["dev_code"] = code
-
-    return resp_data
-    if settings.ENVIRONMENT == "development":
+    if settings.is_dev_mode:
         resp_data["dev_code"] = code
 
     return resp_data
@@ -331,9 +351,14 @@ def google_auth(
         db.refresh(emp)
 
     if not user:
-        role = "manager" if "manager" in email or emp.employee_id.startswith("MGR") else (
-            "hr_admin" if "hr" in email or emp.employee_id.startswith("HR") else "employee"
-        )
+        if "irene" in email or ".ic@" in email or emp.employee_id in ("IC001", "EMP0004") or emp.employee_id.startswith("IC"):
+            role = "ic_member"
+        elif "hr" in email or emp.employee_id in ("HR001", "EMP0003") or emp.employee_id.startswith("HR"):
+            role = "hr_admin"
+        elif "manager" in email or "bob" in email or emp.employee_id in ("MGR001", "EMP0002") or emp.employee_id.startswith("MGR"):
+            role = "manager"
+        else:
+            role = "employee"
         user = UserAuth(
             employee_id=emp.employee_id,
             organization_id=settings.ORGANIZATION_ID,
@@ -362,12 +387,19 @@ def google_auth(
     # Set httpOnly cookie session
     set_auth_cookie(response, token)
 
+    dept_map = {
+        "employee": "Engineering",
+        "manager": "Management",
+        "hr_admin": "Human Resources",
+        "hr": "Human Resources",
+        "ic_member": "Internal Committee",
+    }
     persona_data = {
         "id": user.employee_id,
         "name": emp.full_name,
         "role": user.role,
         "email": user.email,
-        "department": "Engineering" if user.role == "employee" else ("Management" if user.role == "manager" else "Human Resources"),
+        "department": dept_map.get(user.role, "Engineering"),
     }
 
     return {
@@ -398,11 +430,19 @@ def get_current_user_info(
     Derives identity strictly on the server-side from httpOnly cookie or verified token.
     """
     emp = db.query(Employee).filter(Employee.employee_id == actor.actor_id).first()
+    dept_map = {
+        "employee": "Engineering",
+        "manager": "Management",
+        "hr_admin": "Human Resources",
+        "hr": "Human Resources",
+        "ic_member": "Internal Committee",
+    }
     return {
         "actor_id": actor.actor_id,
         "email": actor.email or (emp.email if emp else f"{actor.actor_id.lower()}@example.com"),
         "full_name": emp.full_name if emp else actor.actor_id,
         "role": actor.role,
+        "department": dept_map.get(actor.role, "Engineering"),
         "organization_id": actor.organization_id,
         "is_service": actor.is_service,
     }

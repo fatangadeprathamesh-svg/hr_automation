@@ -1,5 +1,6 @@
 // Central Configuration for Month-End HR Self-Audit Assistant
 // Change owner name, product name, or legal contacts in this single file.
+import { CONTACT_CONFIG } from './config/contact.js';
 
 export const SITE_CONFIG = {
   productName: "Month-End HR Self-Audit Assistant",
@@ -8,14 +9,7 @@ export const SITE_CONFIG = {
   hackathonNote: "Prototype built for Homingo Hack Days 2026. All data shown is fictional.",
   policyVersion: "2026.1",
   lastUpdated: "November 22, 2026",
-  grievanceOfficer: {
-    name: "Aditi Sharma",
-    title: "Data Protection & Grievance Redressal Officer",
-    email: "grievance.officer@homingo-audit.demo",
-    phone: "+91 80 4000 0000",
-    address: "4th Floor, Innovation Park, Outer Ring Road, Bangalore 560103, Karnataka, India",
-    responseTimeline: "Under Section 32 of the DPDP Act 2023, grievances are acknowledged within 24 hours and resolved within 7 business days."
-  },
+  contact: CONTACT_CONFIG,
   cookieCategories: {
     necessary: {
       name: "Strictly Necessary",

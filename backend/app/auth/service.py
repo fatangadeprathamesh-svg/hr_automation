@@ -120,15 +120,19 @@ def send_verification_email(email: str, code: str) -> bool:
             return True
         except Exception as e:
             logger.error(f"Failed to send email via SMTP ({settings.SMTP_HOST}): {e}")
-            # Fall back to console print in dev
-            pass
+            if not settings.is_dev_mode:
+                return False
 
-    # Development fallback
-    print(f"\n=======================================================")
-    print(f" [DEV MODE] EMAIL VERIFICATION CODE FOR {email}: {code}")
-    print(f"=======================================================\n")
-    logger.info(f"[DEV MODE] Verification code for {email}: {code}")
-    return True
+    # Development fallback only - never log or print OTP codes outside DEV mode
+    if settings.is_dev_mode:
+        print(f"\n=======================================================")
+        print(f" [DEV MODE] EMAIL VERIFICATION CODE FOR {email}: {code}")
+        print(f"=======================================================\n")
+        logger.info(f"[DEV MODE] Verification code for {email}: {code}")
+        return True
+
+    logger.warning(f"SMTP not configured; verification email delivery skipped for {email}")
+    return False
 
 
 class AuthService:
@@ -164,7 +168,7 @@ class AuthService:
                     detail=f"Please wait {max(1, seconds_remaining)} seconds before requesting a new code.",
                 )
 
-        code = generate_otp_code()
+        code = settings.dev_otp_code if settings.is_dev_mode else generate_otp_code()
         otp = OTPVerification(
             email=clean_email,
             code_hash=hash_code(code),
@@ -183,105 +187,20 @@ class AuthService:
         return otp, code
 
     @staticmethod
-    def verify_otp(db: Session, email: str, code: str) -> UserAuth:
-        """
-        Verifies 6-digit code against latest active OTP.
-        Enforces 10-minute expiry and max 5 attempts.
-        Fixed code 123456 works ONLY in development mode.
-        """
-        clean_email = email.strip().lower()
-        now = datetime.now(timezone.utc)
-
-        # 1. Check DEV mode fixed bypass code
-        is_dev = settings.ENVIRONMENT == "development"
-        if is_dev and code.strip() in ("123456", "999999"):
-            user = db.query(UserAuth).filter(UserAuth.email == clean_email).first()
-            if not user:
-                emp = db.query(Employee).filter(Employee.email == clean_email).first()
-                if emp:
-                    role = "manager" if "manager" in emp.email or emp.employee_id.startswith("MGR") else (
-                        "hr_admin" if "hr" in emp.email or emp.employee_id.startswith("HR") else "employee"
-                    )
-                    user = UserAuth(
-                        employee_id=emp.employee_id,
-                        organization_id=emp.organization_id,
-                        email=clean_email,
-                        role=role,
-                        is_verified=True,
-                    )
-                    db.add(user)
-                    db.commit()
-                    db.refresh(user)
-                else:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"No employee account registered for '{clean_email}'.",
-                    )
-            user.is_verified = True
-            db.commit()
-            return user
-
-        # 2. Look up latest OTP record for this email
-        otp = (
-            db.query(OTPVerification)
-            .filter(OTPVerification.email == clean_email)
-            .order_by(OTPVerification.created_at.desc())
-            .first()
-        )
-
-        if not otp or (otp.is_consumed and otp.attempts < otp.max_attempts):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No pending verification code found. Please request a new code.",
-            )
-
-        # 3. Check attempt limit
-        if otp.attempts >= otp.max_attempts:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Maximum verification attempts exceeded. Please request a new code.",
-            )
-
-        # 4. Check expiration
-        # Ensure UTC timezone comparability
-        exp = otp.expires_at
-        if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
-        if exp < now:
-            otp.is_consumed = True
-            db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Verification code has expired. Please request a new code.",
-            )
-
-        # 5. Verify code hash
-        submitted_hash = hash_code(code)
-        if submitted_hash != otp.code_hash:
-            otp.attempts += 1
-            db.commit()
-            remaining = otp.max_attempts - otp.attempts
-            if remaining <= 0:
-                otp.is_consumed = True
-                db.commit()
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Maximum verification attempts exceeded. Please request a new code.",
-                )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid verification code. {remaining} attempt(s) remaining.",
-            )
-
-        # Code is valid! Mark consumed
-        otp.is_consumed = True
+    def _ensure_verified_user(db: Session, clean_email: str) -> UserAuth:
+        """Marks an existing or employee-linked UserAuth account as verified."""
         user = db.query(UserAuth).filter(UserAuth.email == clean_email).first()
         if not user:
             emp = db.query(Employee).filter(Employee.email == clean_email).first()
             if emp:
-                role = "manager" if "manager" in emp.email or emp.employee_id.startswith("MGR") else (
-                    "hr_admin" if "hr" in emp.email or emp.employee_id.startswith("HR") else "employee"
-                )
+                if emp.employee_id in ("IC001", "EMP0004") or emp.employee_id.startswith("IC") or "irene" in emp.email or ".ic@" in emp.email:
+                    role = "ic_member"
+                elif emp.employee_id in ("HR001", "EMP0003") or emp.employee_id.startswith("HR") or "hr" in emp.email:
+                    role = "hr_admin"
+                elif emp.employee_id in ("MGR001", "EMP0002") or emp.employee_id.startswith("MGR") or "manager" in emp.email:
+                    role = "manager"
+                else:
+                    role = "employee"
                 user = UserAuth(
                     employee_id=emp.employee_id,
                     organization_id=emp.organization_id,
@@ -299,6 +218,84 @@ class AuthService:
         db.commit()
         db.refresh(user)
         return user
+
+    @staticmethod
+    def verify_otp(db: Session, email: str, code: str) -> UserAuth:
+        """
+        Verifies 6-digit code against latest active OTP.
+        Enforces 10-minute expiry and max 5 attempts.
+        In DEV mode, uses settings.dev_otp_code as the single source of truth.
+        Outside DEV mode, settings.dev_otp_code has no special bypass and is rejected unless matched by a valid active OTP.
+        """
+        clean_email = email.strip().lower()
+        clean_code = code.strip()
+        now = datetime.now(timezone.utc)
+        is_dev = settings.is_dev_mode
+
+        # 1. Look up latest OTP record for this email
+        otp = (
+            db.query(OTPVerification)
+            .filter(OTPVerification.email == clean_email)
+            .order_by(OTPVerification.created_at.desc())
+            .first()
+        )
+
+        # If an OTP record exists, always enforce attempt limit & expiry first
+        if otp:
+            if otp.attempts >= otp.max_attempts:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Maximum verification attempts exceeded. Please request a new code.",
+                )
+
+            if otp.is_consumed:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No pending verification code found. Please request a new code.",
+                )
+
+            # Check expiration (ensure UTC comparability)
+            exp = otp.expires_at
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp < now:
+                otp.is_consumed = True
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Verification code has expired. Please request a new code.",
+                )
+
+            # Verify code hash (in DEV mode, create_or_refresh_otp stored hash(settings.dev_otp_code))
+            submitted_hash = hash_code(clean_code)
+            if submitted_hash != otp.code_hash:
+                otp.attempts += 1
+                db.commit()
+                remaining = otp.max_attempts - otp.attempts
+                if remaining <= 0:
+                    otp.is_consumed = True
+                    db.commit()
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Maximum verification attempts exceeded. Please request a new code.",
+                    )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid verification code. {remaining} attempt(s) remaining.",
+                )
+
+            # Code is valid! Mark consumed
+            otp.is_consumed = True
+            return AuthService._ensure_verified_user(db, clean_email)
+
+        # 2. No OTP record exists yet: allow DEV_OTP_CODE ONLY in DEV mode
+        if is_dev and clean_code == settings.dev_otp_code:
+            return AuthService._ensure_verified_user(db, clean_email)
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending verification code found. Please request a new code.",
+        )
 
     @staticmethod
     def verify_google_id_token(credential: str) -> Dict[str, Any]:

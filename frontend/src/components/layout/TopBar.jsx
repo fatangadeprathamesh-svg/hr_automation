@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sun, Moon, ShieldAlert, ChevronDown, Check } from 'lucide-react';
-import { getCurrentPersona, setPersona, PERSONAS, getSavedTheme, saveTheme, checkBackendHealth, getRoleHome, subscribeApiError } from '../../api';
+import { getCurrentPersona, switchPersonaSession, PERSONAS, getSavedTheme, saveTheme, checkBackendHealth, getRoleHome, subscribeApiError, getAuthMode } from '../../api';
 
 export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaChange = null }) {
   const navigate = useNavigate();
@@ -10,6 +10,15 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
   const [menuOpen, setMenuOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState({ checked: false, online: false });
   const [recentError, setRecentError] = useState(null);
+  const [isDevMode, setIsDevMode] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getAuthMode().then((res) => {
+      if (active) setIsDevMode(Boolean(res?.is_dev));
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     saveTheme(theme);
@@ -60,12 +69,12 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
     saveTheme(next);
   }
 
-  function handleSelectPersona(p) {
-    setPersona(p);
+  async function handleSelectPersona(p) {
+    await switchPersonaSession(p);
     setCurrent(p);
     setMenuOpen(false);
     if (onPersonaChange) onPersonaChange(p);
-    navigate(getRoleHome(p.role));
+    navigate(getRoleHome(p.role), { replace: true });
   }
 
   const getInitials = (p) => {
@@ -84,10 +93,12 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
         <h1 className="text-lg font-bold text-slate-800 dark:text-white tracking-tight">
           {title}
         </h1>
-        <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
-          <ShieldAlert className="w-3 h-3" />
-          DEV mode active
-        </span>
+        {isDevMode && (
+          <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
+            <ShieldAlert className="w-3 h-3" />
+            DEV mode active
+          </span>
+        )}
 
         {/* Backend Online/Offline & Request Error Status Indicator */}
         <span
@@ -170,7 +181,7 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
                 </div>
                 <div className="py-1">
                   {uniquePersonas.map((p) => {
-                    const isSelected = persona.id === p.id;
+                    const isSelected = persona?.id === p.id;
                     return (
                       <button
                         key={p.id}

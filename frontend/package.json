@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:consent": "node test_cookie_consent.mjs"
+    "test:consent": "node test_cookie_consent.mjs",
+    "test:auth": "node test_session_auth.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.378.0",

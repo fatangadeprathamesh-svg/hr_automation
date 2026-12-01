@@ -6,7 +6,7 @@ import { logout, getCurrentPersona } from '../../api';
 export default function Sidebar() {
   const navigate = useNavigate();
   const persona = getCurrentPersona();
-  const role = persona?.role || 'employee';
+  const role = persona?.role;
 
   const allNavItems = [
     { to: '/employee', label: 'Employee', icon: UserCheck, roles: ['employee'] },
@@ -17,11 +17,11 @@ export default function Sidebar() {
     { to: '/audit-log', label: 'Audit log', icon: ScrollText, roles: ['manager', 'hr_admin', 'hr'] },
   ];
 
-  const navItems = allNavItems.filter((item) => item.roles.includes(role));
+  const navItems = role ? allNavItems.filter((item) => item.roles.includes(role)) : [];
 
-  function handleLogout() {
-    logout();
-    navigate('/login');
+  async function handleLogout() {
+    await logout();
+    navigate('/login', { replace: true });
   }
 
   return (

@@ -1,17 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { ShieldCheck, CheckCircle2, RotateCw, ArrowLeft, ShieldAlert } from 'lucide-react';
-import { verifyOtp, resendOtp, getCurrentPersona, getRoleHome } from '../api';
+import { verifyOtp, resendOtp, getCurrentPersona, getRoleHome, getAuthMode } from '../api';
 import ErrorBanner from '../components/common/ErrorBanner';
 import Footer from '../components/layout/Footer';
 
 export default function VerifyOtpPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
-  const email = searchParams.get('email') || 'alice@company.com';
-  const initialDevCode = searchParams.get('devCode') || '123456';
+  const email = searchParams.get('email') || location.state?.email || 'alice@company.com';
 
-  const [devCodeDisplay, setDevCodeDisplay] = useState(initialDevCode);
+  const initialIsDev = Boolean(location.state?.isDev && location.state?.devCode);
+  const [isDevMode, setIsDevMode] = useState(initialIsDev);
+  const [devCodeDisplay, setDevCodeDisplay] = useState(
+    initialIsDev ? location.state.devCode : null
+  );
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [error, setError] = useState(null);
   const [shake, setShake] = useState(false);
@@ -20,6 +24,22 @@ export default function VerifyOtpPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const inputRefs = useRef([]);
+
+  // Sync DEV banner state strictly from backend auth mode (single source of truth)
+  useEffect(() => {
+    let active = true;
+    getAuthMode().then((modeRes) => {
+      if (!active) return;
+      if (modeRes && modeRes.is_dev && modeRes.dev_code) {
+        setIsDevMode(true);
+        setDevCodeDisplay(modeRes.dev_code);
+      } else {
+        setIsDevMode(false);
+        setDevCodeDisplay(null);
+      }
+    });
+    return () => { active = false; };
+  }, []);
 
   // Countdown timer for resending OTP
   useEffect(() => {
@@ -102,10 +122,10 @@ export default function VerifyOtpPage() {
       // Trigger successful continuous green bar animation
       setIsSuccess(true);
 
-      // Redirect after animation completes
+      // Redirect strictly to role home after animation completes (replace history so Back doesn't revisit OTP)
       setTimeout(() => {
         const persona = getCurrentPersona();
-        navigate(getRoleHome(persona?.role));
+        navigate(getRoleHome(persona?.role), { replace: true });
       }, 750);
     } catch (err) {
       // Trigger box shake animation on wrong code
@@ -127,8 +147,12 @@ export default function VerifyOtpPage() {
       setResendSeconds(60);
       setOtp(['', '', '', '', '', '']);
       inputRefs.current[0]?.focus();
-      if (res && res.dev_code) {
+      if (res && res.is_dev && res.dev_code) {
+        setIsDevMode(true);
         setDevCodeDisplay(res.dev_code);
+      } else {
+        setIsDevMode(false);
+        setDevCodeDisplay(null);
       }
     } catch (err) {
       setError(err.message || 'Failed to resend code.');
@@ -154,16 +178,18 @@ export default function VerifyOtpPage() {
 
       {/* Main Glassmorphic Verification Card */}
       <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 shadow-2xl relative">
-        {/* DEV Mode Prominent Banner */}
-        <div className="mb-6 px-4 py-2.5 rounded-xl bg-[var(--accent-bg-subtle)] border border-[var(--border)] flex items-center justify-between text-xs text-[var(--accent-text)] font-semibold">
-          <span className="flex items-center gap-1.5">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
-            DEV mode active
-          </span>
-          <span className="bg-[var(--accent)] text-[var(--accent-ink)] px-2 py-0.5 rounded-md font-mono text-[11px] font-bold">
-            Code: {devCodeDisplay}
-          </span>
-        </div>
+        {/* DEV Mode Prominent Banner (shown strictly when backend reports DEV mode active) */}
+        {isDevMode && devCodeDisplay && (
+          <div className="mb-6 px-4 py-2.5 rounded-xl bg-[var(--accent-bg-subtle)] border border-[var(--border)] flex items-center justify-between text-xs text-[var(--accent-text)] font-semibold">
+            <span className="flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              DEV mode active
+            </span>
+            <span className="bg-[var(--accent)] text-[var(--accent-ink)] px-2 py-0.5 rounded-md font-mono text-[11px] font-bold">
+              Code: {devCodeDisplay}
+            </span>
+          </div>
+        )}
 
         {/* Error Banner */}
         <ErrorBanner message={error} onDismiss={() => setError(null)} />

@@ -30,7 +30,7 @@ export default function LegalLayout({ title, subtitle, children }) {
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <Link to="/employee" className="flex items-center gap-2.5">
+            <Link to="/" className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center shadow-sm">
                 <FileSearch className="w-4 h-4" />
               </div>

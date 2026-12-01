@@ -1,8 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, ShieldAlert, CheckCircle2, AlertOctagon, HelpCircle } from 'lucide-react';
+import { FileText, ShieldAlert, CheckCircle2, AlertOctagon, HelpCircle, Mail } from 'lucide-react';
 import LegalLayout from './LegalLayout';
 import { SITE_CONFIG } from '../../siteConfig';
+import { CONTACT_CONFIG } from '../../config/contact';
+import ProjectTeamContactBlock from '../../components/common/ProjectTeamContactBlock';
 
 export default function TermsOfUsePage() {
   return (
@@ -70,8 +72,16 @@ export default function TermsOfUsePage() {
         <p className="text-slate-600 dark:text-slate-300">
           We reserve the right to amend these Terms of Use at any time. Material changes will be accompanied by an incremented
           policy version number. These terms are governed by the laws of India, and subject to the exclusive jurisdiction of the
-          courts of Bangalore, Karnataka.
+          courts of Pune, Maharashtra.
         </p>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-2">
+          <Mail className="w-5 h-5 text-[var(--accent-text)]" />
+          6. {CONTACT_CONFIG.teamLabel}
+        </h2>
+        <ProjectTeamContactBlock />
       </section>
     </LegalLayout>
   );

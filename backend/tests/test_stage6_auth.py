@@ -312,3 +312,155 @@ def test_auth_rate_limiting(client: TestClient):
     })
     assert res_limited.status_code == 429
     assert "Rate limit exceeded" in res_limited.json()["detail"]
+
+
+def test_dev_otp_single_source_of_truth(client: TestClient, db_session: Session, monkeypatch):
+    """
+    Verifies DEV mode always generates/returns/validates DEV_OTP_CODE (default 123456),
+    resend returns the same code, and wrong code fails.
+    """
+    from app.config import settings
+    auth_rate_limiter.hits.clear()
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "APP_ENV", "dev")
+    monkeypatch.setattr(settings, "DEV_OTP_CODE", "123456")
+
+    mode_res = client.get("/api/auth/mode")
+    assert mode_res.status_code == 200
+    assert mode_res.json() == {"is_dev": True, "dev_code": "123456"}
+
+    login_res = client.post("/api/auth/login", json={
+        "email": "alice@example.com",
+        "password": "Password123!"
+    })
+    assert login_res.status_code == 200
+    assert login_res.json()["is_dev"] is True
+    assert login_res.json()["dev_code"] == "123456"
+
+    # Simulate cooldown expiry so resend succeeds
+    latest = db_session.query(OTPVerification).filter(OTPVerification.email == "alice@example.com").order_by(OTPVerification.created_at.desc()).first()
+    latest.resend_available_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    db_session.commit()
+
+    resend_res = client.post("/api/auth/resend-otp", json={"email": "alice@example.com"})
+    assert resend_res.status_code == 200
+    assert resend_res.json()["is_dev"] is True
+    assert resend_res.json()["dev_code"] == "123456"
+
+    # Wrong code fails
+    wrong_res = client.post("/api/auth/verify-otp", json={"email": "alice@example.com", "code": "000000"})
+    assert wrong_res.status_code == 400
+
+    # Fixed 123456 succeeds
+    ok_res = client.post("/api/auth/verify-otp", json={"email": "alice@example.com", "code": "123456"})
+    assert ok_res.status_code == 200
+    assert ok_res.json()["success"] is True
+
+
+def test_non_dev_otp_rejects_123456_and_exposes_no_code(client: TestClient, db_session: Session, monkeypatch, caplog):
+    """
+    Outside DEV mode: random OTP generated, banner flag false, dev_code omitted from
+    all responses and logs, and fixed 123456 is rejected.
+    """
+    from app.config import settings
+    import logging
+    auth_rate_limiter.hits.clear()
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "DEV_OTP_CODE", "123456")
+
+    # 1. /api/auth/mode hides dev_code
+    mode_res = client.get("/api/auth/mode")
+    assert mode_res.status_code == 200
+    assert mode_res.json() == {"is_dev": False}
+    assert "dev_code" not in mode_res.json()
+
+    # 2. /api/auth/login generates random code and omits dev_code from response & logs
+    with caplog.at_level(logging.DEBUG):
+        login_res = client.post("/api/auth/login", json={
+            "email": "alice@example.com",
+            "password": "Password123!"
+        })
+    assert login_res.status_code == 200
+    login_data = login_res.json()
+    assert login_data["is_dev"] is False
+    assert "dev_code" not in login_data
+    assert "123456" not in caplog.text
+    assert "DEV MODE" not in caplog.text
+
+    # 3. /api/auth/resend-otp also omits dev_code
+    latest = db_session.query(OTPVerification).filter(OTPVerification.email == "alice@example.com").order_by(OTPVerification.created_at.desc()).first()
+    latest.resend_available_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    db_session.commit()
+
+    resend_res = client.post("/api/auth/resend-otp", json={"email": "alice@example.com"})
+    assert resend_res.status_code == 200
+    assert resend_res.json()["is_dev"] is False
+    assert "dev_code" not in resend_res.json()
+
+    # 4. Fixed 123456 MUST be rejected outside DEV mode (unless an astronomical 1-in-1M collision)
+    otp_rec = db_session.query(OTPVerification).filter(OTPVerification.email == "alice@example.com").order_by(OTPVerification.created_at.desc()).first()
+    from app.auth.service import hash_code
+    if otp_rec.code_hash == hash_code("123456"):
+        # Re-seed with a known non-123456 random code if astronomically hit
+        otp_rec.code_hash = hash_code("749201")
+        db_session.commit()
+
+    bad_res = client.post("/api/auth/verify-otp", json={"email": "alice@example.com", "code": "123456"})
+    assert bad_res.status_code == 400
+    assert "Invalid verification code" in bad_res.json()["detail"]
+
+    # 5. Direct verify-otp without OTP row must also reject 123456 outside DEV mode
+    no_otp_res = client.post("/api/auth/verify-otp", json={"email": "bob.manager@example.com", "code": "123456"})
+    assert no_otp_res.status_code == 400
+
+
+def test_all_four_persona_roles_me_and_tampered_token_and_rbac_403(client: TestClient, db_session: Session):
+    """
+    Verifies:
+    - All 4 roles authenticate via login + OTP 123456 and /api/auth/me returns the exact role.
+    - Tampered or expired JWT to /api/auth/me returns 401.
+    - Employee (Alice) calling HR endpoints returns 403.
+    - CORS allows http://localhost:3000 and http://127.0.0.1:3000.
+    """
+    auth_rate_limiter.hits.clear()
+    expected_roles = [
+        ("alice@example.com", "employee"),
+        ("bob.manager@example.com", "manager"),
+        ("carol.hr@example.com", "hr_admin"),
+        ("irene.ic@example.com", "ic_member"),
+    ]
+    alice_token = None
+    for email, expected_role in expected_roles:
+        login_res = client.post("/api/auth/login", json={"email": email, "password": "Password123!"})
+        assert login_res.status_code == 200
+        ver_res = client.post("/api/auth/verify-otp", json={"email": email, "code": "123456"})
+        assert ver_res.status_code == 200
+        tok = ver_res.json()["token"]
+        me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {tok}"})
+        assert me_res.status_code == 200
+        assert me_res.json()["role"] == expected_role
+        if expected_role == "employee":
+            alice_token = tok
+
+    # Tampered & expired tokens rejected with 401
+    assert client.get("/api/auth/me", headers={"Authorization": "Bearer tampered.jwt.token"}).status_code == 401
+    expired_tok = create_access_token({"sub": "EMP001", "role": "employee"}, expires_delta=timedelta(seconds=-10))
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_tok}"}).status_code == 401
+
+    # Missing auth -> 401
+    client.cookies.clear()
+    assert client.get("/api/auth/me").status_code == 401
+
+    # Employee Alice hitting HR endpoints -> 403
+    assert client.get("/api/audit/hr-metrics", headers={"Authorization": f"Bearer {alice_token}"}).status_code == 403
+    assert client.get("/api/stats", headers={"Authorization": f"Bearer {alice_token}"}).status_code == 403
+
+    # CORS headers allow localhost:3000 and 127.0.0.1:3000
+    for origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+        cors_res = client.options(
+            "/api/auth/me",
+            headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+        )
+        assert cors_res.status_code == 200
+        assert cors_res.headers.get("access-control-allow-origin") == origin

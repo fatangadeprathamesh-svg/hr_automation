@@ -208,9 +208,11 @@ cd C:\Users\Dell\Downloads\hr-self-audit\frontend
 # Install frontend dependencies
 npm install
 
-# Start development server (runs on http://localhost:3000)
+# Start development server (strictly pinned to http://localhost:3000 via strictPort: true)
 npm run dev
 ```
+
+Open **`http://localhost:3000`** in your browser. Visitors always start at **`/login`**, and sessions are tab-scoped (`sessionStorage`) and validated against `GET /api/auth/me`.
 
 ---
 
@@ -223,7 +225,7 @@ npm run dev
 | **HR Admin** | Carol HR Admin | `EMP0003` | `carol@company.com` | `Password123!` | `/hr`, `/data-import`, `/audit-log`, `/duties`. Full org metrics (304 employees), master CSV ingestion, dual export. |
 | **IC Member** | Irene IC Member | `EMP0004` | `irene@company.com` | `Password123!` | `/duties`, `/duties/posh`. Strictly isolated to POSH inquiry registers, complaints, and annual reports. |
 
-*Note: In development mode, the TopBar persona switcher dropdown allows instantaneous role switching with automatic token synchronization.*
+*Note: In DEV mode (`ENVIRONMENT=development` or `APP_ENV=dev`), the OTP verification code is always fixed to `123456` (configured via `DEV_OTP_CODE` in `backend/.env`) and displayed in the verification banner. Outside DEV mode, the system generates a random expiring 6-digit OTP, hides the DEV banner, and never includes OTP codes in API responses or logs. In development mode, the TopBar persona switcher dropdown also allows instantaneous role switching.*
 
 ---
 
@@ -327,4 +329,17 @@ Both root and backend include a [Dockerfile](file:///backend/Dockerfile) and [Pr
 docker build -t hr-audit-backend backend/
 docker run -p 8000:8000 hr-audit-backend
 ```
+
+---
+
+## 12. Project Team Contact
+
+Contact details for the frontend legal/contact pages are managed centrally in [`frontend/src/config/contact.js`](frontend/src/config/contact.js):
+
+- **Team email:** `vaishanavinair161@gmail.com`, `fatangadeprathamesh@gmail.com`
+- **Team phone:** `+91 83800 82061`, `+91 87670 86434`
+- **Campus address:** `MIT Academy of Engineering, Dehu Phata, Alandi (D), Pune - 412105, Maharashtra, India`
+
+> This is a student hackathon prototype built at MIT Academy of Engineering, Alandi, Pune. Questions, data-correction or deletion requests are handled by the team contacts above, and we aim to reply within 3 working days. All data in this prototype is fictional or synthetic.
+
 

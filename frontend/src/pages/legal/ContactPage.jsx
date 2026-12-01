@@ -1,16 +1,56 @@
-import React, { useState } from 'react';
-import { Mail, Phone, MapPin, Send, CheckCircle2, ShieldCheck, Clock } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Mail, Phone, MapPin, Send, CheckCircle2, Info } from 'lucide-react';
 import LegalLayout from './LegalLayout';
-import { SITE_CONFIG } from '../../siteConfig';
+import { CONTACT_CONFIG } from '../../config/contact';
+import { getCurrentPersona, isAuthenticated } from '../../api';
 
 export default function ContactPage() {
   const [submitted, setSubmitted] = useState(false);
-  const [formData, setFormData] = useState({
-    name: 'Alice Employee',
-    email: 'alice@company.com',
-    subject: 'Grievance / Feedback regarding HR Audit Demo',
-    message: '',
+
+  const getInitialIdentity = () => {
+    if (!isAuthenticated()) {
+      return { name: '', email: '' };
+    }
+    const persona = getCurrentPersona();
+    return {
+      name: persona?.name || '',
+      email: persona?.email || '',
+    };
+  };
+
+  const [formData, setFormData] = useState(() => {
+    const identity = getInitialIdentity();
+    return {
+      name: identity.name,
+      email: identity.email,
+      subject: 'Feedback / Inquiry regarding HR Audit Prototype',
+      message: '',
+    };
   });
+
+  // Clear prefilled identity fields immediately on logout
+  useEffect(() => {
+    function handleAuthCleared() {
+      setFormData((prev) => ({
+        ...prev,
+        name: '',
+        email: '',
+      }));
+    }
+    function handleStorage(e) {
+      if (e.key === 'hr_auth_token' || e.key === 'hr_current_persona' || e.key === null) {
+        if (!isAuthenticated()) {
+          handleAuthCleared();
+        }
+      }
+    }
+    window.addEventListener('hr_auth_logout', handleAuthCleared);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('hr_auth_logout', handleAuthCleared);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
 
   function handleSubmit(e) {
     e.preventDefault();
@@ -19,60 +59,69 @@ export default function ContactPage() {
 
   return (
     <LegalLayout
-      title="Contact &amp; Grievance Redressal"
-      subtitle="Reach out for technical feedback, prototype inquiries, or DPDP Act 2023 data principal requests."
+      title="Contact &amp; Project Team"
+      subtitle="Reach out for technical feedback, prototype inquiries, or data-correction and deletion requests."
     >
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        {/* Left: Official Contact Details */}
+        {/* Left: Project Team Contact Details */}
         <div className="space-y-6">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
-              Statutory Grievance Redressal
+              {CONTACT_CONFIG.teamLabel}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              In compliance with Section 13 and Rule 3 of the Digital Personal Data Protection Act 2023,
-              the designated Data Protection &amp; Grievance Officer handles all access, correction, erasure,
-              and data rights requests.
+              Reach out to the student project team at {CONTACT_CONFIG.institutionName} for prototype
+              questions, data-correction, or deletion requests.
             </p>
           </div>
 
           <div className="space-y-4 text-xs">
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-start gap-3">
               <Mail className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
-              <div>
-                <strong className="block text-slate-900 dark:text-white font-semibold">Grievance Officer Email:</strong>
-                <a href={`mailto:${SITE_CONFIG.grievanceOfficer.email}`} className="text-[var(--accent-text)] underline">
-                  {SITE_CONFIG.grievanceOfficer.email}
-                </a>
-                <p className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
-                  Officer: {SITE_CONFIG.grievanceOfficer.name} ({SITE_CONFIG.grievanceOfficer.title})
-                </p>
+              <div className="space-y-1">
+                <strong className="block text-slate-900 dark:text-white font-semibold">Team email:</strong>
+                {CONTACT_CONFIG.emails.map((email) => (
+                  <a
+                    key={email}
+                    href={`mailto:${email}`}
+                    className="block text-[var(--accent-text)] underline break-all"
+                  >
+                    {email}
+                  </a>
+                ))}
               </div>
             </div>
 
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-start gap-3">
               <Phone className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
-              <div>
-                <strong className="block text-slate-900 dark:text-white font-semibold">Direct Telephone:</strong>
-                <span className="text-slate-700 dark:text-slate-300">{SITE_CONFIG.grievanceOfficer.phone}</span>
-                <p className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">Mon - Fri, 9:30 AM to 6:00 PM IST</p>
+              <div className="space-y-1">
+                <strong className="block text-slate-900 dark:text-white font-semibold">Team phone:</strong>
+                {CONTACT_CONFIG.phones.map((phone) => (
+                  <a
+                    key={phone.href}
+                    href={phone.href}
+                    className="block text-slate-700 dark:text-slate-300 hover:text-[var(--accent-text)] underline"
+                  >
+                    {phone.display}
+                  </a>
+                ))}
               </div>
             </div>
 
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-start gap-3">
               <MapPin className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
               <div>
-                <strong className="block text-slate-900 dark:text-white font-semibold">Physical Registered Address:</strong>
+                <strong className="block text-slate-900 dark:text-white font-semibold">Campus address:</strong>
                 <span className="text-slate-700 dark:text-slate-300 leading-relaxed block mt-0.5">
-                  {SITE_CONFIG.grievanceOfficer.address}
+                  {CONTACT_CONFIG.address}
                 </span>
               </div>
             </div>
 
             <div className="p-4 rounded-2xl bg-[var(--accent-bg-subtle)] border border-[var(--accent-border-subtle)] flex items-start gap-3">
-              <Clock className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
-              <div className="text-[11px] text-slate-700 dark:text-slate-300">
-                <strong>Statutory SLA:</strong> {SITE_CONFIG.grievanceOfficer.responseTimeline}
+              <Info className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+              <div className="text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                {CONTACT_CONFIG.notice}
               </div>
             </div>
           </div>

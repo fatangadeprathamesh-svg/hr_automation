@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   FileSearch,
   ArrowRight,
@@ -15,19 +15,35 @@ import {
   Layers,
   Zap,
 } from 'lucide-react';
-import { login, googleSignIn, getRoleHome } from '../api';
+import { login, googleSignIn, getRoleHome, getAuthMode } from '../api';
 import ErrorBanner from '../components/common/ErrorBanner';
 import Footer from '../components/layout/Footer';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
   const [email, setEmail] = useState('alice@company.com');
   const [password, setPassword] = useState('Password123!');
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('Alice Employee');
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(() => location.state?.serverError || null);
   const [loading, setLoading] = useState(false);
+  const [isDevMode, setIsDevMode] = useState(false);
+
+  useEffect(() => {
+    if (location.state?.serverError) {
+      setError(location.state.serverError);
+    }
+  }, [location.state]);
+
+  useEffect(() => {
+    let active = true;
+    getAuthMode().then((res) => {
+      if (active) setIsDevMode(Boolean(res?.is_dev));
+    });
+    return () => { active = false; };
+  }, []);
 
   const googleClientId =
     import.meta.env.VITE_GOOGLE_CLIENT_ID ||
@@ -60,13 +76,14 @@ export default function LoginPage() {
         navigate('/verify', {
           state: {
             email: res.email,
-            devCode: res.devCode,
+            isDev: Boolean(res.is_dev),
+            devCode: res.is_dev ? res.dev_code : null,
             requiresOtp: true,
           },
         });
       } else {
-        const role = res.role || res.persona?.role || 'employee';
-        navigate(getRoleHome(role));
+        const role = res.role || res.persona?.role;
+        navigate(getRoleHome(role), { replace: true });
       }
     } catch (err) {
       setError(err.message || 'Google sign-in failed');
@@ -113,9 +130,14 @@ export default function LoginPage() {
         isSignUp: mode === 'signup',
       });
 
-      // Pass devCode if returned for immediate testing visibility
-      const devParam = res.dev_code ? `&devCode=${res.dev_code}` : '';
-      navigate(`/verify?email=${encodeURIComponent(email)}${devParam}`);
+      // Pass backend DEV flag & code via router state only when DEV mode is active
+      navigate(`/verify?email=${encodeURIComponent(email)}`, {
+        state: {
+          email,
+          isDev: Boolean(res.is_dev),
+          devCode: res.is_dev ? res.dev_code : null,
+        },
+      });
     } catch (err) {
       setError(err.message || 'Authentication failed. Please check credentials.');
     } finally {
@@ -137,10 +159,12 @@ export default function LoginPage() {
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
-            <ShieldCheck className="w-3 h-3" />
-            DEV mode active
-          </span>
+          {isDevMode && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
+              <ShieldCheck className="w-3 h-3" />
+              DEV mode active
+            </span>
+          )}
         </div>
       </header>
 

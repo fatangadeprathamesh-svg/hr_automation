@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { ShieldCheck, UserCheck, Lock, FileText, Database, Scale, Mail } from 'lucide-react';
 import LegalLayout from './LegalLayout';
 import { SITE_CONFIG } from '../../siteConfig';
+import { CONTACT_CONFIG } from '../../config/contact';
+import ProjectTeamContactBlock from '../../components/common/ProjectTeamContactBlock';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -95,7 +97,7 @@ export default function PrivacyPolicyPage() {
             <strong className="text-slate-900 dark:text-white">Right to Correction and Erasure (Section 12):</strong> You may request correction of inaccurate data or erasure of data no longer necessary for the audit purpose.
           </div>
           <div className="p-3 rounded-xl bg-[var(--accent-bg-subtle)] border border-[var(--accent-border-subtle)]">
-            <strong className="text-slate-900 dark:text-white">Right of Grievance Redressal (Section 13):</strong> You have the right to register grievances with our Data Protection Officer.
+            <strong className="text-slate-900 dark:text-white">Right to Raise Concerns:</strong> You may register questions, data-correction, or deletion requests with our {CONTACT_CONFIG.teamLabel.toLowerCase()} listed below.
           </div>
           <div className="p-3 rounded-xl bg-[var(--accent-bg-subtle)] border border-[var(--accent-border-subtle)]">
             <strong className="text-slate-900 dark:text-white">Right to Nominate (Section 14):</strong> You may designate a representative to exercise your data rights in the event of death or incapacity.
@@ -106,18 +108,12 @@ export default function PrivacyPolicyPage() {
       <section>
         <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-2">
           <Mail className="w-5 h-5 text-[var(--accent-text)]" />
-          6. Grievance Officer Contact
+          6. {CONTACT_CONFIG.teamLabel}
         </h2>
         <p className="text-slate-600 dark:text-slate-300 mb-2">
-          For inquiries or to exercise your DPDP Act rights, please contact our designated Grievance Officer:
+          For inquiries, data-correction, or deletion requests, please contact our project team:
         </p>
-        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
-          <p><strong>Name:</strong> {SITE_CONFIG.grievanceOfficer.name}</p>
-          <p><strong>Designation:</strong> {SITE_CONFIG.grievanceOfficer.title}</p>
-          <p><strong>Email:</strong> <a href={`mailto:${SITE_CONFIG.grievanceOfficer.email}`} className="text-[var(--accent-text)] underline">{SITE_CONFIG.grievanceOfficer.email}</a></p>
-          <p><strong>Address:</strong> {SITE_CONFIG.grievanceOfficer.address}</p>
-          <p className="text-slate-500 dark:text-slate-400 pt-1">{SITE_CONFIG.grievanceOfficer.responseTimeline}</p>
-        </div>
+        <ProjectTeamContactBlock />
       </section>
     </LegalLayout>
   );

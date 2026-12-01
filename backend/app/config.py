@@ -3,10 +3,23 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
 
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_ROOT_DIR = os.path.dirname(_BACKEND_DIR)
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=(
+            os.path.join(_ROOT_DIR, ".env"),
+            os.path.join(_BACKEND_DIR, ".env"),
+            ".env",
+        ),
+        extra="ignore",
+    )
 
     ENVIRONMENT: str = "development"
+    APP_ENV: Optional[str] = None
+    DEV_OTP_CODE: str = "123456"
     LOG_LEVEL: str = "INFO"
     APP_SECRET_KEY: str = "change-this-insecure-secret-key-for-dev-only-32bytesmin"
     ORGANIZATION_ID: str = "ORG_DEMO_01"
@@ -56,6 +69,18 @@ class Settings(BaseSettings):
 
     # Seeding demo data (opt-in only, default False)
     SEED_DEMO_DATA: bool = False
+
+    @property
+    def is_dev_mode(self) -> bool:
+        """True only when APP_ENV (if set) or ENVIRONMENT indicates development mode."""
+        raw = self.APP_ENV if (self.APP_ENV is not None and self.APP_ENV.strip() != "") else self.ENVIRONMENT
+        return raw.strip().lower() in ("dev", "development", "local")
+
+    @property
+    def dev_otp_code(self) -> str:
+        """Single source of truth for the fixed 6-digit OTP code used in DEV mode."""
+        code = (self.DEV_OTP_CODE or "123456").strip()
+        return code if code else "123456"
 
 
 settings = Settings()
