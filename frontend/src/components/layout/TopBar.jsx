@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sun, Moon, ShieldAlert, ChevronDown, Check } from 'lucide-react';
-import { getCurrentPersona, switchPersonaSession, PERSONAS, getSavedTheme, saveTheme, checkBackendHealth, getRoleHome, subscribeApiError, getAuthMode } from '../../api';
+import { API_BASE, getCurrentPersona, switchPersonaSession, PERSONAS, getSavedTheme, saveTheme, checkBackendHealth, getRoleHome, subscribeApiError, getAuthMode } from '../../api';
 
 export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaChange = null }) {
   const navigate = useNavigate();
@@ -104,10 +104,10 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
         <span
           title={
             !backendStatus.online
-              ? 'Backend is Offline (Cannot reach http://127.0.0.1:8000/api/health)'
+              ? `Backend is Offline (Cannot reach ${API_BASE}/api/health)`
               : recentError
               ? `Backend is online but recently reported an error: ${recentError.message}`
-              : `Backend is Online at 127.0.0.1:8000 (Database: ${backendStatus.db || 'connected'})`
+              : `Backend is Online at ${API_BASE} (Database: ${backendStatus.db || 'connected'})`
           }
           className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all ${
             !backendStatus.online

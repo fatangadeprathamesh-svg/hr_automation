@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  API_BASE,
   fetchReadiness,
   submitCorrection,
   submitMonthEnd,
@@ -291,7 +292,7 @@ export default function EmployeePage() {
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
             <div className="text-xs text-rose-900 dark:text-rose-200">
-              <h4 className="font-bold text-sm mb-0.5">Cannot reach the server (http://127.0.0.1:8000)</h4>
+              <h4 className="font-bold text-sm mb-0.5">Cannot reach the server ({API_BASE})</h4>
               <p>Start the backend and press Retry. Checking connection every 5s...</p>
             </div>
           </div>

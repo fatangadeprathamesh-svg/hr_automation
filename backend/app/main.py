@@ -3,8 +3,9 @@ import os
 import logging
 import traceback
 import uuid
-from fastapi import FastAPI, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Depends, Request, HTTPException
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import text, desc
@@ -184,4 +185,53 @@ def reset_all_data(
         "message": f"Successfully purged {result['total_deleted']} records across all tables.",
         "details": result,
     }
+
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_FRONTEND_DIST = os.path.join(_REPO_ROOT, "frontend", "dist")
+_FRONTEND_ASSETS = os.path.join(_FRONTEND_DIST, "assets")
+
+if os.path.isdir(_FRONTEND_ASSETS):
+    app.mount("/assets", StaticFiles(directory=_FRONTEND_ASSETS), name="frontend-assets")
+
+_API_RESERVED_PREFIXES = (
+    "api/",
+    "auth/",
+    "health",
+    "audit-runs",
+    "audit/",
+    "audit-re-run",
+    "audit-events",
+    "employees/",
+    "corrections",
+    "submissions",
+    "exports",
+    "imports",
+    "notifications",
+    "enrichments",
+    "ai/",
+    "docs",
+    "redoc",
+    "openapi.json",
+)
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_frontend_spa(full_path: str):
+    """Serve built React SPA and static files when frontend/dist exists."""
+    index_html = os.path.join(_FRONTEND_DIST, "index.html")
+    if not os.path.isfile(index_html):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    clean_path = full_path.lstrip("/")
+    if any(clean_path == p.rstrip("/") or clean_path.startswith(p) for p in _API_RESERVED_PREFIXES):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    if clean_path:
+        dist_root = os.path.realpath(_FRONTEND_DIST)
+        candidate = os.path.realpath(os.path.join(_FRONTEND_DIST, clean_path))
+        if (candidate == dist_root or candidate.startswith(dist_root + os.sep)) and os.path.isfile(candidate):
+            return FileResponse(candidate)
+
+    return FileResponse(index_html)
 

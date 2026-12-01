@@ -11,6 +11,15 @@ const getApiBase = () => {
   if (typeof window !== "undefined") {
     const saved = localStorage.getItem("HR_API_BASE");
     if (saved) return saved.replace(/\/+$/, "");
+    const loc = window.location;
+    if (loc && loc.origin && loc.origin !== "null") {
+      const isViteDev =
+        (loc.hostname === "localhost" || loc.hostname === "127.0.0.1") &&
+        loc.port === "3000";
+      if (!isViteDev) {
+        return loc.origin.replace(/\/+$/, "");
+      }
+    }
   }
   return "http://127.0.0.1:8000";
 };
