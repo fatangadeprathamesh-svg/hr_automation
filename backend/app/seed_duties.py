@@ -41,28 +41,28 @@ logger = logging.getLogger(__name__)
 
 
 def seed_ic_member(db: Session):
-    """Seeds dedicated IC Member (Irene IC Member - IC001) for POSH confidential inquiry gate."""
-    existing_emp = db.query(Employee).filter(Employee.employee_id == "IC001").first()
+    """Seeds dedicated IC Member (Irene IC Member - EMP0004) for POSH confidential inquiry gate."""
+    existing_emp = db.query(Employee).filter(Employee.employee_id == "EMP0004").first()
     if not existing_emp:
         emp = Employee(
-            employee_id="IC001",
+            employee_id="EMP0004",
             organization_id="ORG_DEMO_01",
-            email="irene.ic@company.com",
+            email="irene@company.com",
             full_name="Irene IC Member",
             manager_id=None,
-            timezone="Internal Committee",
+            timezone="America/New_York",
             hire_date=date(2023, 1, 1),
             is_active=True,
         )
         db.add(emp)
         db.flush()
 
-    existing_auth = db.query(UserAuth).filter(UserAuth.employee_id == "IC001").first()
+    existing_auth = db.query(UserAuth).filter(UserAuth.employee_id == "EMP0004").first()
     if not existing_auth:
         auth = UserAuth(
-            employee_id="IC001",
+            employee_id="EMP0004",
             organization_id="ORG_DEMO_01",
-            email="irene.ic@company.com",
+            email="irene@company.com",
             password_hash=hash_password("Password123!"),
             role="ic_member",
             is_verified=True,

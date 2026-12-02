@@ -93,6 +93,9 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
         <h1 className="text-lg font-bold text-slate-800 dark:text-white tracking-tight">
           {title}
         </h1>
+        <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-300/40 dark:border-slate-700/60">
+          Demo environment - synthetic data
+        </span>
         {isDevMode && (
           <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
             <ShieldAlert className="w-3 h-3" />

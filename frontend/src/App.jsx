@@ -1,21 +1,22 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useParams, useNavigate } from 'react-router-dom';
 import LoginPage from './pages/LoginPage';
 import VerifyOtpPage from './pages/VerifyOtpPage';
-import EmployeePage from './pages/EmployeePage';
-import ManagerPage from './pages/ManagerPage';
-import HRPage from './pages/HRPage';
-import AuditLogPage from './pages/AuditLogPage';
-import DataImportPage from './pages/DataImportPage';
-import DutiesHubPage from './pages/DutiesHubPage';
-import DutyDetailPage from './pages/DutyDetailPage';
-import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
-import TermsOfUsePage from './pages/legal/TermsOfUsePage';
-import CookiePolicyPage from './pages/legal/CookiePolicyPage';
-import ContactPage from './pages/legal/ContactPage';
 import CookieConsentBanner from './components/common/CookieConsentBanner';
 import AppLayout from './components/layout/AppLayout';
 import { getCurrentPersona, getRoleHome, isAuthenticated, getToken, validateSession, purgeLegacyLocalSessionKeys } from './api';
+
+const EmployeePage = lazy(() => import('./pages/EmployeePage'));
+const ManagerPage = lazy(() => import('./pages/ManagerPage'));
+const HRPage = lazy(() => import('./pages/HRPage'));
+const AuditLogPage = lazy(() => import('./pages/AuditLogPage'));
+const DataImportPage = lazy(() => import('./pages/DataImportPage'));
+const DutiesHubPage = lazy(() => import('./pages/DutiesHubPage'));
+const DutyDetailPage = lazy(() => import('./pages/DutyDetailPage'));
+const PrivacyPolicyPage = lazy(() => import('./pages/legal/PrivacyPolicyPage'));
+const TermsOfUsePage = lazy(() => import('./pages/legal/TermsOfUsePage'));
+const CookiePolicyPage = lazy(() => import('./pages/legal/CookiePolicyPage'));
+const ContactPage = lazy(() => import('./pages/legal/ContactPage'));
 
 function SessionValidatingScreen() {
   return (
@@ -155,6 +156,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthEventBridge onUnauthorized={() => setPersona(null)} />
+      <Suspense fallback={<SessionValidatingScreen />}>
       <Routes>
         {/* Home route: redirects to /login when unauthenticated, else the authenticated user's role home */}
         <Route
@@ -254,6 +256,7 @@ export default function App() {
           element={<HomeRedirect authChecking={authChecking} persona={persona} serverError={serverError} />}
         />
       </Routes>
+      </Suspense>
 
       {/* Global DPDP Act 2023 Compliant Cookie & Privacy Consent Banner */}
       <CookieConsentBanner />

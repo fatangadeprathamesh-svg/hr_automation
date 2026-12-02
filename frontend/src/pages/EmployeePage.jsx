@@ -154,7 +154,7 @@ export default function EmployeePage() {
     }
   }
 
-  async function loadData(month = selectedMonth, isBackground = false) {
+  async function loadData(month = selectedMonth, isBackground = false, forceRefresh = false) {
     if (!isBackground) {
       setLoading(true);
     }
@@ -162,7 +162,7 @@ export default function EmployeePage() {
     try {
       lastFetchRef.current = Date.now();
       const [res, sync] = await Promise.all([
-        fetchReadiness(month),
+        fetchReadiness(month, forceRefresh),
         fetchSyncStatus().catch(() => null),
       ]);
       setData(res);
@@ -568,7 +568,7 @@ export default function EmployeePage() {
             </p>
           </div>
           <button
-            onClick={() => loadData(selectedMonth)}
+            onClick={() => loadData(selectedMonth, false, true)}
             className="text-xs font-semibold text-[var(--accent-text)] hover:underline"
           >
             Refresh Findings
@@ -720,7 +720,7 @@ export default function EmployeePage() {
                   <div>
                     <span className="font-bold text-slate-700 dark:text-slate-300">Explanation:</span>
                     <p className="mt-1 text-slate-600 dark:text-slate-300 leading-relaxed bg-[var(--surface-2)] p-3 rounded-xl border border-[var(--border)]">
-                      {explainDetails?.plain_explanation || explainFlag.description || 'Deterministic policy validation rule.'}
+                      {explainDetails?.explanation || explainDetails?.plain_explanation || explainFlag.description || 'Deterministic policy validation rule.'}
                     </p>
                   </div>
                   <div>
@@ -729,6 +729,15 @@ export default function EmployeePage() {
                       {explainDetails?.policy_summary || 'Policy requires accurate time, punch pairs, and substantiated expense records.'}
                     </p>
                   </div>
+                  {explainDetails?.suggested_action && (
+                    <div>
+                      <span className="font-bold text-slate-700 dark:text-slate-300">Recommended Action:</span>
+                      <p className="mt-1 text-slate-500 dark:text-slate-400">{explainDetails.suggested_action}</p>
+                    </div>
+                  )}
+                  {explainDetails?.disclaimer && (
+                    <p className="text-[10px] text-amber-600 dark:text-amber-400 italic">{explainDetails.disclaimer}</p>
+                  )}
                 </>
               )}
             </div>

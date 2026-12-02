@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   uploadMasterCsv,
+  loadThreeMonthDemo,
   getUploadStatus,
   getRejectedRows,
   downloadRejectedRowsCsv,
@@ -30,6 +31,7 @@ import {
   resetAllDataApi,
   getCurrentPersona,
   retryUpload,
+  checkBackendHealth,
 } from '../api';
 import GlassCard from '../components/common/GlassCard';
 import StatsCard from '../components/common/StatsCard';
@@ -78,6 +80,9 @@ export default function DataImportPage() {
 
   // Upload state
   const [selectedFile, setSelectedFile] = useState(null);
+  const [replaceAll, setReplaceAll] = useState(false);
+  const [isProduction, setIsProduction] = useState(false);
+  const [isLoadingDemo3Mo, setIsLoadingDemo3Mo] = useState(false);
   const [fileInspection, setFileInspection] = useState(null);
   const [dragActive, setDragActive] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -146,11 +151,16 @@ export default function DataImportPage() {
   useEffect(() => {
     loadStats();
     loadHistory();
+    checkBackendHealth().then((res) => {
+      if ((res?.environment || '').toLowerCase() === 'production') {
+        setIsProduction(true);
+      }
+    }).catch(() => {});
   }, []);
 
-  // Poll upload status when upload is processing
+  // Poll upload status while upload is not terminal
   useEffect(() => {
-    if (!currentUpload || (currentUpload.status !== 'processing' && currentUpload.status !== 'queued')) {
+    if (!currentUpload || currentUpload.status === 'done' || currentUpload.status === 'failed') {
       if (pollIntervalId) {
         clearInterval(pollIntervalId);
         setPollIntervalId(null);
@@ -375,7 +385,7 @@ export default function DataImportPage() {
     setRejectedRowsData([]);
 
     try {
-      const res = await uploadMasterCsv(selectedFile);
+      const res = await uploadMasterCsv(selectedFile, { replaceAll });
       setCurrentUpload({
         id: res.upload_id,
         filename: res.filename,
@@ -393,6 +403,32 @@ export default function DataImportPage() {
     } catch (err) {
       setIsUploading(false);
       setUploadError(err.message || 'Server is unreachable or upload failed. Verify backend is running.');
+    }
+  }
+
+  async function handleLoadThreeMonthDemo() {
+    setIsLoadingDemo3Mo(true);
+    setIsUploading(true);
+    setUploadError(null);
+    setUploadSuccess(null);
+    setRejectedRowsData([]);
+    try {
+      const res = await loadThreeMonthDemo();
+      window.dispatchEvent(new CustomEvent('hr_seed_started'));
+      setCurrentUpload({
+        id: res.upload_id,
+        filename: res.filename || 'hr_audit_demo_aug_oct.csv',
+        status: 'queued',
+        total_rows: 0,
+        accepted_rows: 0,
+        rejected_rows: 0,
+        duration_seconds: 0,
+      });
+    } catch (err) {
+      setIsUploading(false);
+      setUploadError(err.message || 'Failed to start 3-month demo load.');
+    } finally {
+      setIsLoadingDemo3Mo(false);
     }
   }
 
@@ -459,7 +495,7 @@ export default function DataImportPage() {
             Upload History
           </button>
 
-          {(persona?.role === 'hr_admin' || persona?.role === 'hr') && (
+          {(persona?.role === 'hr_admin' || persona?.role === 'hr') && !isProduction && (
             <button
               onClick={() => {
                 setResetConfirmationInput('');
@@ -621,36 +657,61 @@ export default function DataImportPage() {
               )}
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-3 pt-2">
-              {selectedFile && (
+            {/* Action Buttons & Collision Mode */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={replaceAll}
+                    onChange={(e) => setReplaceAll(e.target.checked)}
+                    disabled={isUploading}
+                    className="rounded border-slate-300 dark:border-slate-700 text-[var(--accent)] focus:ring-[var(--accent)]"
+                  />
+                  <span>Replace all data (overwrite existing employee IDs)</span>
+                </label>
+
                 <button
                   type="button"
-                  onClick={() => setSelectedFile(null)}
-                  disabled={isUploading}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                  onClick={handleLoadThreeMonthDemo}
+                  disabled={isUploading || isLoadingDemo3Mo}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--accent-border-subtle)] bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition cursor-pointer"
                 >
-                  Clear
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>{isLoadingDemo3Mo ? 'Starting...' : 'Load 3-month demo (Aug-Oct)'}</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={handleStartUpload}
-                disabled={!selectedFile || isUploading}
-                className="btn-accent flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-md disabled:opacity-50 transition-all cursor-pointer disabled:cursor-not-allowed"
-              >
-                {isUploading ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    Processing...
-                  </>
-                ) : (
-                  <>
-                    <UploadCloud className="w-4 h-4" />
-                    Start Ingestion
-                  </>
+              </div>
+
+              <div className="flex items-center justify-end gap-3">
+                {selectedFile && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFile(null)}
+                    disabled={isUploading}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                  >
+                    Clear
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={handleStartUpload}
+                  disabled={!selectedFile || isUploading}
+                  className="btn-accent flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-md disabled:opacity-50 transition-all cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {isUploading ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      Processing...
+                    </>
+                  ) : (
+                    <>
+                      <UploadCloud className="w-4 h-4" />
+                      Start Ingestion
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Live Progress Bar & Status Card */}
@@ -896,22 +957,26 @@ export default function DataImportPage() {
                   </div>
 
                   {/* Retry button if failed */}
-                  {currentUpload.status === 'failed' && (
-                    <div className="mt-3 flex items-center justify-between p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800">
-                      <div className="text-xs text-rose-700 dark:text-rose-300">
-                        <strong>Pipeline Stalled:</strong> {currentUpload.error_message || 'An error occurred during ingestion.'}
+                  {(currentUpload.status === 'failed' || Object.values(currentUpload.pipeline_stages || {}).some((s) => s?.status === 'failed')) && (() => {
+                    const failedEntry = Object.entries(currentUpload.pipeline_stages || {}).find(([, s]) => s?.status === 'failed');
+                    const failedStageName = failedEntry ? failedEntry[0].replace('_', ' ') : 'processing';
+                    return (
+                      <div className="mt-3 flex items-center justify-between p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800">
+                        <div className="text-xs text-rose-700 dark:text-rose-300">
+                          <strong>Failed at stage ({failedStageName}):</strong> {failedEntry?.[1]?.error || currentUpload.error_message || 'An error occurred during ingestion.'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRetryUpload(currentUpload.id)}
+                          disabled={isRetrying}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`} />
+                          <span>{isRetrying ? 'Retrying...' : 'Retry Ingestion'}</span>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRetryUpload(currentUpload.id)}
-                        disabled={isRetrying}
-                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <RefreshCw className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`} />
-                        <span>{isRetrying ? 'Retrying...' : 'Retry Ingestion'}</span>
-                      </button>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -945,10 +1010,9 @@ export default function DataImportPage() {
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-100/70 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-700">
-                      <th className="py-2.5 px-3 w-16">Row #</th>
-                      <th className="py-2.5 px-3 w-32">Record ID</th>
-                      <th className="py-2.5 px-3">Validation Failure Reason</th>
-                      <th className="py-2.5 px-3 hidden md:table-cell">Raw Sample</th>
+                      <th className="py-2.5 px-3 w-20">Row #</th>
+                      <th className="py-2.5 px-3 w-36">Record ID</th>
+                      <th className="py-2.5 px-3">Summary (Row N (record_id): reason)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -959,10 +1023,7 @@ export default function DataImportPage() {
                           {rej.record_id}
                         </td>
                         <td className="py-2.5 px-3 text-rose-600 dark:text-rose-400 font-medium">
-                          {rej.reason}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400 truncate max-w-xs hidden md:table-cell">
-                          {rej.raw_preview}
+                          {rej.display || `Row ${rej.row_num} (${rej.record_id}): ${rej.reason}`}
                         </td>
                       </tr>
                     ))}

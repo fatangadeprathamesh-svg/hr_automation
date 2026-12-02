@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime, date
 from pathlib import Path
 from typing import Optional, Dict, Any, List
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, BackgroundTasks, status, Response
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, BackgroundTasks, status, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, and_, desc
@@ -15,6 +15,9 @@ from app.models.master_hr import MasterUpload, MasterHRRecord
 from app.models.hr import Employee, Attendance, Timesheet, ExpenseClaim, Leave, AuditRun, AuditFlag, AuditEvent
 from app.models.auth import UserAuth
 from app.services.master_import_service import MasterImportService
+from app.services.startup_seed_service import get_seed_status, start_background_demo_seed
+
+logger = logging.getLogger(__name__) if "logging" in globals() else __import__("logging").getLogger(__name__)
 
 router = APIRouter(tags=["Master HR Uploads"])
 
@@ -26,6 +29,7 @@ TEMP_DIR.mkdir(parents=True, exist_ok=True)
 async def upload_master_csv(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    replace_all: bool = Form(False),
     actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "service")),
     db: Session = Depends(get_db),
 ):
@@ -69,11 +73,13 @@ async def upload_master_csv(
     except HTTPException:
         raise
     except Exception as e:
+        req_ref = uuid.uuid4().hex[:10]
+        logger.exception("Error saving uploaded file [ref=%s]: %s", req_ref, e)
         if temp_file_path.exists():
             temp_file_path.unlink()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error saving uploaded file: {str(e)}",
+            detail=f"Could not store the uploaded file (reference: {req_ref}).",
         )
 
     file_sha256 = hasher.hexdigest()
@@ -108,6 +114,8 @@ async def upload_master_csv(
         actor.actor_id,
         actor.organization_id,
         actor.role,
+        None,
+        replace_all,
     )
 
     return {
@@ -117,6 +125,39 @@ async def upload_master_csv(
         "status": "queued",
         "duplicate_warning": duplicate_warning,
         "message": "File accepted and queued for background ingestion."
+    }
+
+
+@router.post("/api/uploads/load-demo-3month", status_code=status.HTTP_202_ACCEPTED)
+def load_three_month_demo(
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "service")),
+):
+    """Loads the bundled 3-month Aug-Oct demo dataset in the background via MasterImportService."""
+    current = get_seed_status()
+    if current.get("state") == "seeding":
+        return {
+            "upload_id": current.get("upload_id"),
+            "filename": current.get("dataset") or "hr_audit_demo_aug_oct.csv",
+            "status": "queued",
+            "message": "Demo dataset import is already in progress.",
+        }
+    upload_id = start_background_demo_seed(
+        filename="hr_audit_demo_aug_oct.csv",
+        actor_id=actor.actor_id,
+        actor_org=actor.organization_id,
+        actor_role=actor.role,
+        replace_all=False,
+    )
+    if not upload_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Bundled 3-month demo file (sample-data/hr_audit_demo_aug_oct.csv) was not found.",
+        )
+    return {
+        "upload_id": upload_id,
+        "filename": "hr_audit_demo_aug_oct.csv",
+        "status": "queued",
+        "message": "3-month demo dataset (Aug-Oct) queued for background ingestion.",
     }
 
 
@@ -184,14 +225,14 @@ def get_rejected_rows(
                 media_type="text/csv",
             )
         else:
-            # Fall back to generating from JSON if file was cleaned
+            # Fall back to generating from JSON if file was cleaned (no raw PII columns)
             import io
             import csv
             output = io.StringIO()
             writer = csv.writer(output)
-            writer.writerow(["row_num", "record_id", "reason", "raw_preview"])
+            writer.writerow(["row_num", "record_id", "reason"])
             for r in (upload.rejected_details or []):
-                writer.writerow([r.get("row_num"), r.get("record_id"), r.get("reason"), r.get("raw_preview")])
+                writer.writerow([r.get("row_num"), r.get("record_id"), r.get("reason")])
             output.seek(0)
             return StreamingResponse(
                 output,
@@ -199,10 +240,20 @@ def get_rejected_rows(
                 headers={"Content-Disposition": f"attachment; filename=rejected_rows_{upload_id}.csv"},
             )
 
+    sanitized_rows = [
+        {
+            "row_num": r.get("row_num"),
+            "record_id": r.get("record_id"),
+            "reason": r.get("reason"),
+            "display": f"Row {r.get('row_num')} ({r.get('record_id')}): {r.get('reason')}",
+        }
+        for r in (upload.rejected_details or [])
+    ]
+
     return {
         "upload_id": upload.id,
         "rejected_count": upload.rejected_rows,
-        "rejected_rows": upload.rejected_details or [],
+        "rejected_rows": sanitized_rows,
     }
 
 
@@ -466,27 +517,12 @@ def get_sync_status(
 
     if actor.role == "employee":
         clean_email = (actor.email or "").strip().lower()
-        candidate_emails = [clean_email]
-        if "@example.com" in clean_email:
-            candidate_emails.append(clean_email.replace("@example.com", "@company.com"))
-        elif "@company.com" in clean_email:
-            candidate_emails.append(clean_email.replace("@company.com", "@example.com"))
-
-        candidates = db.query(Employee).filter(
+        emp = db.query(Employee).filter(
             or_(
                 Employee.employee_id == actor.actor_id,
-                Employee.employee_id == actor.actor_id.replace("EMP001", "EMP0001"),
-                *[func.lower(Employee.email) == ce for ce in candidate_emails]
+                func.lower(Employee.email) == clean_email,
             )
-        ).all()
-        def _rank_emp(e):
-            score = 0
-            if "@company.com" in (e.email or "").lower():
-                score += 10
-            if len(e.employee_id) >= 6:
-                score += 5
-            return score
-        emp = sorted(candidates, key=_rank_emp, reverse=True)[0] if candidates else None
+        ).first()
         target_emp_id = emp.employee_id if emp else actor.actor_id
         runs_query = db.query(AuditRun.audit_run_id).filter(AuditRun.employee_id == target_emp_id)
         run_ids = [r[0] for r in runs_query.all()]
@@ -530,23 +566,20 @@ def get_sync_status(
     linked_count = 0
     unlinked_count = 0
     for u in users:
-        is_linked = False
-        if u.employee_id and u.employee_id in emp_ids:
-            is_linked = True
-        elif u.email and u.email.lower() in emp_emails:
-            is_linked = True
-        elif u.email:
-            alias = u.email.replace("@company.com", "@example.com") if "@company.com" in u.email else u.email.replace("@example.com", "@company.com")
-            if alias.lower() in emp_emails:
-                is_linked = True
+        is_linked = bool(
+            (u.employee_id and u.employee_id in emp_ids)
+            or (u.email and u.email.lower() in emp_emails)
+        )
         if is_linked:
             linked_count += 1
         else:
             unlinked_count += 1
 
+    seed_stat = get_seed_status()
     return {
         "last_import_time": latest_upload.uploaded_at.isoformat() if latest_upload and latest_upload.uploaded_at else None,
-        "is_processing": is_processing,
+        "is_processing": is_processing or (seed_stat.get("state") == "seeding"),
+        "seed_status": seed_stat,
         "rows_per_record_type": counts_by_type,
         "rows_mapped_per_audit_table": rows_mapped,
         "last_evaluation_run_id": latest_run.audit_run_id if latest_run else None,
@@ -577,6 +610,12 @@ async def retry_upload(
         )
 
     temp_file_path = TEMP_DIR / f"upload_{upload_id}.csv"
+    if not temp_file_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Temporary CSV file is no longer available on disk; please re-upload the CSV file.",
+        )
+
     upload.status = "queued"
     upload.error_message = None
     db.commit()

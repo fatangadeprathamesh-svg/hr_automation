@@ -55,13 +55,13 @@ from app.auth.service import hash_password
 
 logger = logging.getLogger(__name__)
 
-CORE_PERSONA_IDS = {"EMP001", "MGR001", "HR001", "IC001"}
+CORE_PERSONA_IDS = {"EMP0001", "EMP0002", "EMP0003", "EMP0004"}
 
 
 def ensure_baseline_schema_and_accounts(db: Session) -> dict:
     """
     Ensures that database tables exist, statutory policy versions are registered,
-    and login personas are present with valid password credentials.
+    and login personas (EMP0001-EMP0004) are present with valid password credentials.
     Does NOT seed fake attendance, timesheets, or dummy duties.
     """
     Base.metadata.create_all(bind=engine)
@@ -78,9 +78,8 @@ def ensure_baseline_schema_and_accounts(db: Session) -> dict:
     except Exception as migr_err:
         logger.debug("Schema migration check: %s", migr_err)
 
-    # 1. Ensure 4 core test personas exist in Employee table
+    # 1. Ensure 4 canonical test personas exist in Employee table (One Data Universe: EMP0001-EMP0004)
     personas = [
-        # Standard EMP0001 format matching UI personas
         {
             "id": "EMP0001",
             "name": "Alice Employee",
@@ -109,37 +108,9 @@ def ensure_baseline_schema_and_accounts(db: Session) -> dict:
             "role": "ic_member",
             "mgr": None,
         },
-        # Legacy EMP001 aliases
-        {
-            "id": "EMP001",
-            "name": "Alice Employee",
-            "email": "alice@example.com",
-            "role": "employee",
-            "mgr": "MGR001",
-        },
-        {
-            "id": "MGR001",
-            "name": "Bob Manager",
-            "email": "bob.manager@example.com",
-            "role": "manager",
-            "mgr": None,
-        },
-        {
-            "id": "HR001",
-            "name": "Carol HR Admin",
-            "email": "carol.hr@example.com",
-            "role": "hr_admin",
-            "mgr": None,
-        },
-        {
-            "id": "IC001",
-            "name": "Irene IC Member",
-            "email": "irene.ic@example.com",
-            "role": "ic_member",
-            "mgr": None,
-        },
     ]
 
+    default_pw_hash = hash_password("Password123!")
     for p in personas:
         emp = db.query(Employee).filter(Employee.employee_id == p["id"]).first()
         if not emp:
@@ -154,18 +125,32 @@ def ensure_baseline_schema_and_accounts(db: Session) -> dict:
                 is_active=True,
             )
             db.add(emp)
+        else:
+            # Restore canonical persona identity if missing or mismatched baseline
+            if not emp.email:
+                emp.email = p["email"]
+            if emp.full_name == "Carol HR":
+                emp.full_name = p["name"]
 
         auth = db.query(UserAuth).filter(UserAuth.employee_id == p["id"]).first()
+        if not auth:
+            auth = db.query(UserAuth).filter(UserAuth.email == p["email"]).first()
         if not auth:
             auth = UserAuth(
                 employee_id=p["id"],
                 organization_id="ORG_DEMO_01",
                 email=p["email"],
-                password_hash=hash_password("Password123!"),
+                password_hash=default_pw_hash,
                 role=p["role"],
                 is_verified=True,
             )
             db.add(auth)
+        else:
+            auth.email = p["email"]
+            auth.role = p["role"]
+            auth.is_verified = True
+            if not auth.password_hash:
+                auth.password_hash = default_pw_hash
 
     # 2. Ensure effective-dated policy versions exist
     from app.seed import seed_policy_versions
@@ -255,14 +240,28 @@ def purge_all_demo_data(db: Session) -> dict:
     sal_count = db.query(EmployeeSalary).filter(EmployeeSalary.employee_id.notin_(CORE_PERSONA_IDS)).delete(synchronize_session=False)
     deleted_counts["employee_salaries"] = sal_count
 
-    # Reset audit events: use direct SQL execution to bypass the before_delete ORM immutability hook
-    res = db.execute(text("DELETE FROM audit_events"))
-    deleted_counts["audit_events"] = res.rowcount if res.rowcount is not None and res.rowcount >= 0 else 0
-
+    # Keep audit_events append-only (preserve genesis and historical ledger entries across reseeds)
     db.commit()
 
-    # Re-initialize baseline (genesis block + personas verification)
+    # Re-initialize baseline (genesis block if missing + personas verification + policies)
     ensure_baseline_schema_and_accounts(db)
+
+    # Append reset event to immutable ledger
+    try:
+        db.add(AuditEvent(
+            organization_id="ORG_DEMO_01",
+            actor_id="hr_admin",
+            actor_role="hr_admin",
+            action_type="DEMO_DATA_RESET",
+            target_entity="system",
+            target_id="reset",
+            payload_diff={"total_deleted": sum(deleted_counts.values())},
+            occurred_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+    except Exception as ledger_err:
+        logger.debug("Reset audit event notice: %s", ledger_err)
+        db.rollback()
 
     total_deleted = sum(deleted_counts.values())
     logger.info("Purged %d total fake/demo records across %d tables.", total_deleted, len(deleted_counts))

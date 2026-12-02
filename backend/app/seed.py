@@ -377,44 +377,20 @@ def seed_sample_csv_feeds(db: Session):
 
 
 def init_db_and_seed():
-    """Master database migration and seeding entrypoint."""
+    """Master database baseline and unified demo seeding entrypoint (uses EMP0001 universe via MasterImportService)."""
+    from app.services.purge_service import ensure_baseline_schema_and_accounts
+    from app.services.startup_seed_service import run_startup_demo_seed_sync
+
     Base.metadata.create_all(bind=engine)
     db: Session = SessionLocal()
 
     try:
-        seed_employees(db)
-        seed_user_accounts(db)
+        ensure_baseline_schema_and_accounts(db)
         seed_policy_versions(db)
-        seed_sample_csv_feeds(db)
-        seed_synthetic_history(db)
-
-        # Seed 10 HR Duties with realistic data
-        from app.seed_duties import seed_all_duties
-        seed_all_duties(db)
-
-        # Output verification statistics
-        total_emp = db.query(Employee).count()
-        total_att = db.query(Attendance).count()
-        total_ts = db.query(Timesheet).count()
-        total_exp = db.query(ExpenseClaim).count()
-        total_doc = db.query(Document).count()
-        total_policies = db.query(PolicyVersion).count()
-
-        logger.info("================ DATABASE SEED SUMMARY ================")
-        logger.info("Employees:        %d", total_emp)
-        logger.info("Policy Versions:  %d", total_policies)
-        logger.info("Attendance Rows:  %d", total_att)
-        logger.info("Timesheet Rows:   %d", total_ts)
-        logger.info("Expense Claims:   %d", total_exp)
-        logger.info("Documents:        %d", total_doc)
-        logger.info("=======================================================")
-
-    except Exception as e:
-        db.rollback()
-        logger.error("Seeding failed: %s", e)
-        raise
     finally:
         db.close()
+
+    run_startup_demo_seed_sync()
 
 
 if __name__ == "__main__":

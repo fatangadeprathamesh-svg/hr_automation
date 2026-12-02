@@ -8,10 +8,12 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     JSON,
     UniqueConstraint,
     event,
     func,
+    text,
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -23,7 +25,7 @@ class Employee(Base):
 
     employee_id = Column(String(64), primary_key=True)
     organization_id = Column(String(64), nullable=False, default="ORG_DEMO_01", index=True)
-    email = Column(String(255), nullable=False, unique=True, index=True)
+    email = Column(String(255), nullable=True, index=True)
     full_name = Column(String(255), nullable=False)
     manager_id = Column(String(64), ForeignKey("employees.employee_id"), nullable=True)
     manager = Column(String(255), nullable=True)  # Manager name string from master profile
@@ -34,6 +36,16 @@ class Employee(Base):
     created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
 
     manager_rel = relationship("Employee", remote_side=[employee_id], foreign_keys=[manager_id], backref="direct_reports")
+
+    __table_args__ = (
+        Index(
+            "ix_employees_email_unique_notnull",
+            "email",
+            unique=True,
+            sqlite_where=text("email IS NOT NULL"),
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+    )
 
 
 class SourceImport(Base):

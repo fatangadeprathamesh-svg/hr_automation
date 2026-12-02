@@ -795,9 +795,10 @@ export function resetFlagsDemo() {
 // EMPLOYEE APIS
 // -------------------------------------------------------------
 
-export async function fetchReadiness(period = "2026-10") {
+export async function fetchReadiness(period = "2026-10", refresh = false) {
   try {
-    const res = await fetch(`${API_BASE}/employees/me/readiness?period=${period}`, {
+    const refreshParam = refresh ? "&refresh=true" : "";
+    const res = await fetch(`${API_BASE}/employees/me/readiness?period=${period}${refreshParam}`, {
       headers: getAuthHeaders(),
       credentials: "include",
     });
@@ -878,6 +879,7 @@ export async function fetchReadiness(period = "2026-10") {
         feed_status: data.data_health === "complete" ? "COMPLETE" : "INCOMPLETE",
         flags: allFlags.map(f => ({
           id: f.flag_id,
+          record_id: f.record_id,
           rule_id: f.rule_id,
           rule_name: (f.rule_id || 'issue').replace(/_/g, ' '),
           severity: (f.severity || 'warning').toUpperCase(),
@@ -886,6 +888,7 @@ export async function fetchReadiness(period = "2026-10") {
           title: (f.rule_id || 'issue').replace(/_/g, ' '),
           description: f.suggested_action || f.rule_id || '',
           evidence: JSON.stringify(f.evidence || {}),
+          rawEvidence: f.evidence || {},
           record_version: 1,
           policy_version: f.policy_version,
         })),
@@ -957,20 +960,10 @@ export async function submitCorrection(payload) {
       handleAuthHttpFailure(res.status);
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to submit correction");
+    throw new Error(typeof err.detail === "string" ? err.detail : "Failed to submit correction");
   } catch (e) {
     if (e.isAuthFailure) throw e;
-    if (e.message && (e.message.includes("409") || e.message.toLowerCase().includes("conflict") || e.message.toLowerCase().includes("stale"))) {
-      throw e;
-    }
-    console.warn("Backend offline or error submitting correction, applying local state:", e);
-    return {
-      success: true,
-      correction_id: `CORR-${Math.floor(1000 + Math.random() * 9000)}`,
-      flag_id: payload.flag_id,
-      status: "pending_manager",
-      message: "Correction submitted for manager review.",
-    };
+    throw e;
   }
 }
 
@@ -1005,25 +998,10 @@ export async function submitMonthEnd(period = "2026-10") {
       handleAuthHttpFailure(res.status);
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Submission gate failed");
+    throw new Error(typeof err.detail === "string" ? err.detail : "Submission gate failed");
   } catch (e) {
     if (e.isAuthFailure) throw e;
-    if (e.message && (e.message.toLowerCase().includes("rejected") || e.message.toLowerCase().includes("blocking") || e.message.toLowerCase().includes("gate"))) {
-      throw e;
-    }
-    console.warn("Backend API offline, falling back to mock submission gate check:", e);
-    const blockers = mockFlagsState.filter((f) => f.severity === "BLOCKING" && f.status !== "Resolved");
-    if (blockers.length > 0) {
-      throw new Error(`Submission Gate Rejected: Found ${blockers.length} unresolved blocking issue(s). All blockers must be corrected before submission.`);
-    }
-    return {
-      success: true,
-      snapshot_id: `SNAP-${Math.random().toString(36).substring(2, 9).toUpperCase()}`,
-      period,
-      status: "submitted",
-      frozen_at: new Date().toISOString(),
-      message: "Month-end audit successfully frozen and submitted for HR sign-off.",
-    };
+    throw e;
   }
 }
 
@@ -1148,21 +1126,10 @@ export async function decideCorrection(correctionId, decision, managerReason) {
       handleAuthHttpFailure(res.status);
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Decision failed");
+    throw new Error(typeof err.detail === "string" ? err.detail : "Decision failed");
   } catch (e) {
     if (e.isAuthFailure) throw e;
-    if (e.message && (e.message.includes("409") || e.message.toLowerCase().includes("stale") || e.message.toLowerCase().includes("conflict") || e.message.toLowerCase().includes("forbidden"))) {
-      throw e;
-    }
-    console.warn("Backend offline or error deciding correction, applying mock resolution:", e);
-    return {
-      success: true,
-      correction_id: correctionId,
-      decision,
-      manager_reason: managerReason,
-      updated_record_version: 2,
-      message: `Correction ${decision} successfully.`,
-    };
+    throw e;
   }
 }
 
@@ -1380,22 +1347,10 @@ export async function decideSubmission(snapshotId, decision, hrReason, assignedO
       handleAuthHttpFailure(res.status);
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Decision failed");
+    throw new Error(typeof err.detail === "string" ? err.detail : "Decision failed");
   } catch (e) {
     if (e.isAuthFailure) throw e;
-    if (e.message && e.message.toLowerCase().includes("forbidden")) {
-      throw e;
-    }
-    console.warn("Backend API offline, applying mock HR decision:", e);
-    return {
-      success: true,
-      snapshot_id: snapshotId,
-      status: decision,
-      hr_decision: decision,
-      hr_reason: hrReason,
-      assigned_owner: assignedOwner,
-      message: `Submission pack ${decision} successfully.`,
-    };
+    throw e;
   }
 }
 
@@ -1431,20 +1386,35 @@ export async function createExportPack(snapshotId, exportType = "PDF_JSON_PACK")
       handleAuthHttpFailure(res.status);
     }
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to generate export");
+    throw new Error(typeof err.detail === "string" ? err.detail : "Failed to generate export");
   } catch (e) {
     if (e.isAuthFailure) throw e;
-    console.warn("Backend API offline, serving mock export pack:", e);
-    return {
-      export_run_id: `EXP-RUN-${Math.floor(10000 + Math.random() * 90000)}`,
-      snapshot_id: snapshotId,
-      pack_pdf_uri: `/storage/exports/hr_audit_${snapshotId}.pdf`,
-      pack_json_uri: `/storage/exports/hr_audit_${snapshotId}.json`,
-      status: "completed",
-      is_replayed: false,
-      message: "Frozen snapshot rendered into dual PDF and JSON export pack.",
-    };
+    throw e;
   }
+}
+
+export async function downloadExportFile(exportRunId, fileType = "pdf") {
+  const token = getToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`${API_BASE}/exports/${encodeURIComponent(exportRunId)}/download/${encodeURIComponent(fileType)}`, {
+    headers,
+    credentials: "include",
+  });
+  if (res.status === 401 || res.status === 403) {
+    handleAuthHttpFailure(res.status);
+  }
+  if (!res.ok) {
+    throw new Error(`Failed to download ${fileType.toUpperCase()} export file.`);
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `hr_audit_${exportRunId}.${fileType}`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(url);
 }
 
 // -------------------------------------------------------------
@@ -1460,6 +1430,7 @@ export async function verifyLedgerIntegrity() {
 }
 
 export async function rerunAudit(period = null) {
+  invalidatePeriodsCache();
   const q = period ? `?period=${encodeURIComponent(period)}` : '';
   return apiFetch(`/api/audit/re-run${q}`, {
     method: 'POST',
@@ -1495,12 +1466,15 @@ export async function resetAllDataApi() {
 // -------------------------------------------------------------
 
 export async function explainFlagAI(flag) {
+  const evObj = flag.rawEvidence || (typeof flag.evidence === "object" ? flag.evidence : (() => {
+    try { return JSON.parse(flag.evidence); } catch (_) { return { text: flag.evidence }; }
+  })());
   const payload = {
     flag_id: flag.flag_id || flag.id,
     rule_id: flag.rule_id,
     rule_version: flag.rule_version || "1.0",
     policy_version: flag.policy_version || "POLICY-2026.1",
-    evidence: typeof flag.evidence === "object" ? flag.evidence : { text: flag.evidence },
+    evidence: evObj,
     severity: flag.severity || "warning",
     outcome: flag.status || "fail",
   };
@@ -1541,12 +1515,15 @@ export async function explainFlagAI(flag) {
 }
 
 export async function draftCorrectionAI(flag, userNotes = "") {
+  const evObj = flag.rawEvidence || (typeof flag.evidence === "object" ? flag.evidence : (() => {
+    try { return JSON.parse(flag.evidence); } catch (_) { return { text: flag.evidence }; }
+  })());
   const payload = {
     flag_id: flag.flag_id || flag.id,
     rule_id: flag.rule_id,
     rule_version: flag.rule_version || "1.0",
     policy_version: flag.policy_version || "POLICY-2026.1",
-    evidence: typeof flag.evidence === "object" ? flag.evidence : { text: flag.evidence },
+    evidence: evObj,
     user_notes: userNotes,
   };
 
@@ -1602,10 +1579,11 @@ export async function draftCorrectionAI(flag, userNotes = "") {
 // MASTER HR CSV UPLOAD & RECORDS SERVICE
 // -------------------------------------------------------------
 
-export async function uploadMasterCsv(file) {
+export async function uploadMasterCsv(file, { replaceAll = false } = {}) {
   if (!USE_MOCK) {
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("replace_all", replaceAll ? "true" : "false");
     return await apiFetch('/api/uploads', {
       method: "POST",
       body: formData,
@@ -1620,6 +1598,12 @@ export async function uploadMasterCsv(file) {
     duplicate_warning: false,
     message: "File ingested in mock mode.",
   };
+}
+
+export async function loadThreeMonthDemo() {
+  return await apiFetch('/api/uploads/load-demo-3month', {
+    method: "POST",
+  });
 }
 
 export async function getUploadStatus(uploadId) {

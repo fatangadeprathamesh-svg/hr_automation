@@ -137,12 +137,13 @@ export default function ManagerPage() {
 
   const items = data?.items || [];
   const pendingCount = items.length;
-  const approvalsPerWeek = data?.approvals_per_week || [
-    { week: 'W1', count: 4 },
-    { week: 'W2', count: 7 },
-    { week: 'W3', count: 5 },
-    { week: 'W4', count: 8 },
+  const approvalsPerWeek = metrics?.approvals_per_week || [
+    { week: 'W1', count: 0 },
+    { week: 'W2', count: 0 },
+    { week: 'W3', count: 0 },
+    { week: 'W4', count: 0 },
   ];
+  const totalSigned = metrics?.total_signed ?? approvalsPerWeek.reduce((acc, w) => acc + (w.count || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -210,8 +211,16 @@ export default function ManagerPage() {
         />
         <StatsCard
           title="Team Readiness"
-          value={!metrics?.total_team_members ? '--' : `${metrics?.average_readiness ?? 100}%`}
-          subtitle={!metrics?.total_team_members ? 'Not evaluated yet. Import data to run the audit' : `Across ${metrics?.total_team_members ?? 0} direct reports`}
+          value={
+            !metrics?.total_team_members || metrics?.average_readiness === null || metrics?.average_readiness === undefined
+              ? 'n/a'
+              : `${metrics.average_readiness}%`
+          }
+          subtitle={
+            !metrics?.total_team_members
+              ? 'Not evaluated yet. Import data to run the audit'
+              : `${metrics?.evaluated_team_members ?? 0} of ${metrics?.total_team_members ?? 0} direct reports evaluated`
+          }
           icon={Users}
           color="blue"
         />
@@ -233,7 +242,7 @@ export default function ManagerPage() {
               <span>Weekly Approvals Velocity</span>
             </h3>
             <span className="text-[11px] font-mono text-[var(--accent-text)] font-semibold bg-[var(--accent-bg-subtle)] border border-[var(--accent-border-subtle)] px-2 py-0.5 rounded-md">
-              Total Signed: 24
+              Total Signed: {totalSigned}
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
@@ -249,7 +258,7 @@ export default function ManagerPage() {
                 dataKey="week"
                 stroke="#94a3b8"
                 fontSize={11}
-                label={{ value: 'October 2026 Cycle Week', position: 'insideBottom', offset: -10, fontSize: 11, fill: '#64748b' }}
+                label={{ value: `${selectedMonth} Cycle Week`, position: 'insideBottom', offset: -10, fontSize: 11, fill: '#64748b' }}
               />
               <YAxis
                 domain={[0, 10]}
@@ -286,7 +295,7 @@ export default function ManagerPage() {
             </p>
           </div>
           <button
-            onClick={loadData}
+            onClick={() => loadData()}
             className="text-xs font-semibold text-[var(--accent-text)] hover:underline"
           >
             Refresh Queue

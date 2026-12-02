@@ -3,15 +3,16 @@ import os
 import logging
 import traceback
 import uuid
-from fastapi import FastAPI, Depends, Request, HTTPException
+from fastapi import FastAPI, Depends, Request, HTTPException, status
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import text, desc
 from app.config import settings
 from app.database import get_db
-from app.seed import init_db_and_seed
+from app.seed import seed_policy_versions
 from app.auth.security import get_current_actor, ActorIdentity, create_access_token
 from app.models.hr import Employee, Attendance, Timesheet, ExpenseClaim, Leave, AuditRun, AuditFlag
 from app.models.master_hr import MasterUpload, MasterHRRecord
@@ -29,6 +30,12 @@ from app.api.master_uploads import router as master_uploads_router
 from app.api.duties import router as duties_router
 from app.api.consent import router as consent_router
 from app.services.purge_service import ensure_baseline_schema_and_accounts, purge_all_demo_data
+from app.services.startup_seed_service import (
+    run_alembic_migrations,
+    start_background_demo_seed,
+    get_seed_status,
+    _update_seed_state,
+)
 from app.auth.security import require_role
 from app.database import SessionLocal
 
@@ -37,15 +44,24 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize and seed database: opt-in via SEED_DEMO_DATA=True
-    if settings.SEED_DEMO_DATA:
-        init_db_and_seed()
-    elif not os.environ.get("PYTEST_CURRENT_TEST"):
+    # On every startup (outside unit tests): run Alembic migrations, verify personas,
+    # and if employees table was empty, launch background demo seed after server accepts requests.
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        run_alembic_migrations()
         db = SessionLocal()
         try:
+            employees_empty = (db.query(Employee).count() == 0)
             ensure_baseline_schema_and_accounts(db)
+            seed_policy_versions(db)
+            has_uploads = db.query(MasterUpload).first() is not None
+            emp_count_after = db.query(Employee).count()
         finally:
             db.close()
+
+        if settings.SEED_DEMO_DATA and (employees_empty or (emp_count_after <= 4 and not has_uploads)):
+            start_background_demo_seed("hr_audit_demo_oct.csv")
+        else:
+            _update_seed_state(state="ready", phase="Demo data ready", progress_pct=100.0)
     yield
 
 
@@ -64,6 +80,7 @@ cors_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()] if 
     "http://127.0.0.1:5173",
 ]
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
@@ -96,10 +113,8 @@ async def global_exception_handler(request: Request, exc: Exception):
     response = JSONResponse(
         status_code=500,
         content={
-            "detail": f"Server error: {str(exc)}",
-            "error_type": type(exc).__name__,
+            "detail": f"An unexpected server error occurred (reference: {req_id}).",
             "request_id": req_id,
-            "path": request.url.path,
         },
     )
     origin = request.headers.get("origin")
@@ -116,19 +131,23 @@ async def global_exception_handler(request: Request, exc: Exception):
 @app.get("/api/health")
 @app.get("/health")
 def health_check(db: Session = Depends(get_db)):
+    from app.rules.engine import AuditEngine
     db_status = "connected"
     try:
         from sqlalchemy import text
         db.execute(text("SELECT 1"))
     except Exception as e:
-        db_status = f"error: {str(e)}"
+        logger.warning("Health DB check error: %s", e)
+        db_status = "error"
     return {
         "status": "ok",
         "db": db_status,
         "service": "hr-self-audit-backend",
-        "environment": "development" if settings.is_dev_mode else settings.ENVIRONMENT,
+        "environment": settings.ENVIRONMENT,
         "is_dev": settings.is_dev_mode,
         "organization_id": settings.ORGANIZATION_ID,
+        "rules_count": len(AuditEngine().rules),
+        "seed_status": get_seed_status(),
     }
 
 
@@ -148,6 +167,10 @@ def get_persona_jwt_token(persona_id: str, db: Session = Depends(get_db)):
     """Provides a valid signed JWT for test personas."""
     pid = persona_id.upper()
     role_map = {
+        "EMP0001": "employee",
+        "EMP0002": "manager",
+        "EMP0003": "hr_admin",
+        "EMP0004": "ic_member",
         "EMP001": "employee",
         "MGR001": "manager",
         "HR001": "hr_admin",
@@ -158,7 +181,7 @@ def get_persona_jwt_token(persona_id: str, db: Session = Depends(get_db)):
         "sub": pid,
         "role": role,
         "org_id": settings.ORGANIZATION_ID,
-        "email": emp.email if emp else f"{pid.lower()}@example.com",
+        "email": emp.email if emp and emp.email else f"{pid.lower()}@company.com",
     })
     return {
         "access_token": token,
@@ -174,15 +197,20 @@ def reset_all_data(
     db: Session = Depends(get_db),
 ):
     """
-    Safely purges all uploaded, ingested, and synthetic data,
-    resetting the compliance ledger to genesis while keeping schema and admin accounts.
+    Safely purges all uploaded, ingested, and synthetic data in non-production environments,
+    keeping persona accounts, roles, policies, and append-only audit ledger intact.
     """
+    if (settings.ENVIRONMENT or "").strip().lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reset All Data is disabled in production mode.",
+        )
     from app.api.audit import invalidate_audit_cache
     invalidate_audit_cache()
-    result = purge_all_demo_data(db)
+    result = purge_all_demo_data(db, actor_id=actor.actor_id, actor_role=actor.role)
     return {
         "status": "ok",
-        "message": f"Successfully purged {result['total_deleted']} records across all tables.",
+        "message": f"Successfully purged {result['total_deleted']} records across operational tables.",
         "details": result,
     }
 

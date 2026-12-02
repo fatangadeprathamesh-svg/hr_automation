@@ -121,22 +121,28 @@ class WorkflowService:
         if not employee:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found.")
 
-        if reviewer_role == "manager" and employee.manager_id != reviewer_id:
-            # Unauthorized manager access attempt - Log security event!
-            db.add(AuditEvent(
-                organization_id=organization_id,
-                actor_id=reviewer_id,
-                actor_role="manager",
-                action_type="UNAUTHORIZED_DECISION_ATTEMPT",
-                target_entity="corrections",
-                target_id=correction_id,
-                payload_diff={"attempted_target_employee": employee.employee_id, "actual_manager": employee.manager_id}
-            ))
-            db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied: Reviewer '{reviewer_id}' is not the assigned manager for employee '{employee.employee_id}'.",
+        if reviewer_role == "manager":
+            reviewer_emp = db.query(Employee).filter(Employee.employee_id == reviewer_id).first()
+            is_assigned_mgr = (
+                employee.manager_id == reviewer_id
+                or (reviewer_emp is not None and employee.manager == reviewer_emp.full_name)
             )
+            if not is_assigned_mgr:
+                # Unauthorized manager access attempt - Log security event!
+                db.add(AuditEvent(
+                    organization_id=organization_id,
+                    actor_id=reviewer_id,
+                    actor_role="manager",
+                    action_type="UNAUTHORIZED_DECISION_ATTEMPT",
+                    target_entity="corrections",
+                    target_id=correction_id,
+                    payload_diff={"attempted_target_employee": employee.employee_id, "actual_manager": employee.manager_id}
+                ))
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Access denied: Reviewer '{reviewer_id}' is not the assigned manager for employee '{employee.employee_id}'.",
+                )
 
         # 2. Transactionally recheck target entity with row-level lock
         entity, current_version, _ = WorkflowService._get_entity_and_version(
@@ -232,6 +238,11 @@ class WorkflowService:
                     period=period_str,
                     trigger_source="correction_approved",
                 )
+        try:
+            from app.api.audit import invalidate_audit_cache
+            invalidate_audit_cache()
+        except Exception:
+            pass
 
         return {
             "approval_id": approval.approval_id,
@@ -311,10 +322,20 @@ class WorkflowService:
             entity.clock_in = parse_iso_datetime(proposed_data["clock_in"], base_date=base_date)
         if "regular_hours" in proposed_data:
             entity.regular_hours = float(proposed_data["regular_hours"])
+        if "hours_total" in proposed_data and hasattr(entity, "hours_total"):
+            entity.hours_total = float(proposed_data["hours_total"])
         if "overtime_hours" in proposed_data:
             entity.overtime_hours = float(proposed_data["overtime_hours"])
+        if "overtime_approved" in proposed_data and hasattr(entity, "overtime_approved"):
+            entity.overtime_approved = str(proposed_data["overtime_approved"]).strip().upper()
+        if "approval_state" in proposed_data and hasattr(entity, "approval_state"):
+            entity.approval_state = str(proposed_data["approval_state"]).strip().lower()
         if "receipt_reference" in proposed_data:
             entity.receipt_reference = proposed_data["receipt_reference"]
+            if hasattr(entity, "receipt_attached"):
+                entity.receipt_attached = "Y"
+        if "receipt_attached" in proposed_data and hasattr(entity, "receipt_attached"):
+            entity.receipt_attached = str(proposed_data["receipt_attached"]).strip().upper()
         if "amount" in proposed_data:
             entity.amount = float(proposed_data["amount"])
 

@@ -21,6 +21,7 @@ from app.models.hr import (
     Leave,
     SubmissionPack,
     Correction,
+    Approval,
 )
 
 router = APIRouter(tags=["Audit"])
@@ -166,7 +167,29 @@ def get_hr_metrics(
             score = 100.0 if (r.blocking_count or 0) == 0 else 0.0
         total_readiness += score
 
-    avg_readiness = round(total_readiness / total_runs, 1) if total_runs > 0 else (100.0 if total_employees == 0 else 0.0)
+    avg_readiness = round(total_readiness / total_runs, 1) if total_runs > 0 else None
+
+    # Compute average resolution time (in days) from real resolved Corrections + Approvals; None if none resolved
+    resolved_corrections = (
+        db.query(Correction.requested_at, Approval.decided_at)
+        .join(Approval, Approval.correction_id == Correction.correction_id)
+        .filter(
+            Approval.decided_at.isnot(None),
+            Correction.requested_at.isnot(None),
+        )
+        .all()
+    )
+    avg_resolve_days = None
+    if resolved_corrections:
+        durations = []
+        for c_at, d_at in resolved_corrections:
+            c_naive = c_at.replace(tzinfo=None) if getattr(c_at, "tzinfo", None) else c_at
+            d_naive = d_at.replace(tzinfo=None) if getattr(d_at, "tzinfo", None) else d_at
+            delta_days = (d_naive - c_naive).total_seconds() / 86400.0
+            if delta_days >= 0:
+                durations.append(delta_days)
+        if durations:
+            avg_resolve_days = round(sum(durations) / len(durations), 1)
 
     # Use fast SQL aggregation for rule counts
     rule_stat_rows = (
@@ -192,12 +215,21 @@ def get_hr_metrics(
 
     rule_name_map = {
         "missing_punch": "Missing Punch",
+        "MISSING_PUNCH": "Missing Punch",
         "hours_mismatch": "Hours Mismatch",
+        "HOURS_MISMATCH": "Hours Mismatch",
         "missing_receipt": "Missing Receipt",
+        "MISSING_RECEIPT": "Missing Receipt",
         "leave_conflict": "Leave Overlap",
+        "LEAVE_CONFLICT": "Leave Overlap",
         "unapproved_overtime": "Unapproved OT",
+        "OVERTIME_NO_APPROVAL": "Unapproved OT",
         "duplicate_claim": "Duplicate Claim",
+        "DUPLICATE_CLAIM": "Duplicate Claim",
         "excessive_expense": "Over Limit Claim",
+        "OVER_LIMIT_CLAIM": "Over Limit Claim",
+        "EXPIRING_DOCUMENTS": "Expiring Document",
+        "PENDING_APPROVALS": "Pending Approval",
     }
 
     issues_by_rule = []
@@ -224,9 +256,10 @@ def get_hr_metrics(
         "submitted_count": submitted_count,
         "pending_count": pending_count,
         "total_employees": total_employees,
+        "evaluated_employees": total_runs,
         "open_blockers": open_blockers,
         "average_readiness": avg_readiness,
-        "average_resolve_days": 1.2,
+        "average_resolve_days": avg_resolve_days,
         "submission_donut": [
             {"name": "Submitted", "value": submitted_count, "fill": "#10B981"},
             {"name": "Pending", "value": pending_count, "fill": "#D4A84B"},
@@ -272,7 +305,7 @@ def get_manager_metrics(
 
     pending_corrections_count = db.query(Correction).filter(
         Correction.employee_id.in_(team_ids),
-        Correction.status == "requested"
+        Correction.status == "pending_review"
     ).count()
 
     runs = db.query(AuditRun).filter(
@@ -280,6 +313,7 @@ def get_manager_metrics(
         AuditRun.employee_id.in_(team_ids)
     ).all()
     run_ids = [r.audit_run_id for r in runs]
+    run_by_emp = {r.employee_id: r for r in runs}
 
     run_stats = {}
     if run_ids:
@@ -297,10 +331,11 @@ def get_manager_metrics(
 
     team_members = []
     total_readiness = 0.0
+    evaluated_count = 0
     open_blockers = 0
 
     for emp in team_emps:
-        emp_run = next((r for r in runs if r.employee_id == emp.employee_id), None)
+        emp_run = run_by_emp.get(emp.employee_id)
         emp_blockers = emp_run.blocking_count if emp_run else 0
         emp_warnings = emp_run.warning_count if emp_run else 0
         open_blockers += emp_blockers
@@ -308,9 +343,14 @@ def get_manager_metrics(
         stats = run_stats.get(emp_run.audit_run_id) if emp_run else None
         if stats and stats[0] > 0:
             score = round((stats[1] / stats[0]) * 100.0, 1)
-        else:
+        elif emp_run:
             score = 100.0 if emp_blockers == 0 else 0.0
-        total_readiness += score
+        else:
+            score = None
+
+        if score is not None:
+            total_readiness += score
+            evaluated_count += 1
 
         team_members.append({
             "employee_id": emp.employee_id,
@@ -322,23 +362,37 @@ def get_manager_metrics(
             "submission_allowed": emp_run.submission_allowed if emp_run else False,
         })
 
-    avg_readiness = round(total_readiness / len(team_emps), 1) if team_emps else 100.0
+    avg_readiness = round(total_readiness / evaluated_count, 1) if evaluated_count > 0 else None
+
+    # Real weekly signed approvals for team in target period (zeroes when none signed)
+    weekly_counts = {"W1": 0, "W2": 0, "W3": 0, "W4": 0}
+    approvals_q = (
+        db.query(Approval.decided_at)
+        .join(Correction, Approval.correction_id == Correction.correction_id)
+        .filter(Correction.employee_id.in_(team_ids))
+        .all()
+    )
+    for (d_at,) in approvals_q:
+        if not d_at:
+            continue
+        if d_at.strftime("%Y-%m") == period:
+            wk = min(4, max(1, ((d_at.day - 1) // 7) + 1))
+            weekly_counts[f"W{wk}"] += 1
+    approvals_per_week = [{"week": w, "count": weekly_counts[w]} for w in ("W1", "W2", "W3", "W4")]
+    total_signed = sum(weekly_counts.values())
 
     return {
         "period": period,
         "manager_id": actor.actor_id,
         "manager_name": mgr_name,
         "total_team_members": len(team_emps),
+        "evaluated_team_members": evaluated_count,
         "pending_approvals": pending_corrections_count,
         "open_blockers": open_blockers,
         "average_readiness": avg_readiness,
         "team_members": team_members,
-        "approvals_per_week": [
-            {"week": "W1", "count": 2},
-            {"week": "W2", "count": 5},
-            {"week": "W3", "count": 3},
-            {"week": "W4", "count": pending_corrections_count},
-        ],
+        "approvals_per_week": approvals_per_week,
+        "total_signed": total_signed,
     }
 
 
@@ -352,9 +406,13 @@ def rerun_audit(
     """Triggers deterministic rules engine evaluation across all employees for HR Admin."""
     engine = AuditEngine()
     summary = engine.evaluate_all_employees(db, period=period, trigger_source="hr_manual_rerun")
+    invalidate_audit_cache()
+    total_flags = summary.get("total_blocking", 0) + summary.get("total_warning", 0)
     return {
         "success": True,
         "message": f"Audit evaluation completed for {summary['total_employees']} employees.",
+        "employees_evaluated": summary.get("total_employees", 0),
+        "total_flags": total_flags,
         "summary": summary,
     }
 
@@ -362,38 +420,21 @@ def rerun_audit(
 @router.get("/employees/me/readiness")
 def get_my_readiness(
     period: str = Query("2026-10", description="Audit period format YYYY-MM"),
+    refresh: bool = Query(False, description="Force re-evaluation of employee rules"),
     actor: ActorIdentity = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
     """
     Returns current month-end self-audit readiness for the authenticated employee.
-    Derives employee_id server-side from verified identity or email linkage.
+    Reads cached latest AuditRun cleanly unless no run exists or refresh=true.
     """
     clean_email = (actor.email or "").strip().lower()
-    candidate_emails = [clean_email]
-    if "@example.com" in clean_email:
-        candidate_emails.append(clean_email.replace("@example.com", "@company.com"))
-    elif "@company.com" in clean_email:
-        candidate_emails.append(clean_email.replace("@company.com", "@example.com"))
-
-    # Resolve employee profile, prioritizing canonical 4-digit dataset records (EMP0001 over EMP001)
-    candidates = db.query(Employee).filter(
+    emp = db.query(Employee).filter(
         or_(
             Employee.employee_id == actor.actor_id,
-            Employee.employee_id == actor.actor_id.replace("EMP001", "EMP0001").replace("MGR001", "EMP0002"),
-            *[func.lower(Employee.email) == ce for ce in candidate_emails]
+            func.lower(Employee.email) == clean_email,
         )
-    ).all()
-
-    def _rank_emp(e):
-        score = 0
-        if "@company.com" in (e.email or "").lower():
-            score += 10
-        if len(e.employee_id) >= 6:  # EMP0001 (7 chars) > EMP001 (6 chars)
-            score += 5
-        return score
-
-    emp = sorted(candidates, key=_rank_emp, reverse=True)[0] if candidates else None
+    ).first()
 
     if not emp:
         return {
@@ -441,14 +482,42 @@ def get_my_readiness(
             "submission_allowed": False,
         }
 
-    # Run fresh audit to ensure up-to-the-second state
-    engine = AuditEngine()
-    audit_summary = engine.run_audit(
-        db=db,
-        employee_id=employee_id,
-        period=period,
-        trigger_source="readiness_check",
+    # Read existing latest run (zero DB write contention on page load) unless refresh=true or missing
+    existing_run = (
+        db.query(AuditRun)
+        .filter(AuditRun.employee_id == employee_id, AuditRun.period == period)
+        .order_by(AuditRun.created_at.desc())
+        .first()
     )
+    if refresh or existing_run is None:
+        engine = AuditEngine()
+        audit_summary = engine.run_audit(
+            db=db,
+            employee_id=employee_id,
+            period=period,
+            trigger_source="readiness_check",
+        )
+    else:
+        db_flags = db.query(AuditFlag).filter(AuditFlag.audit_run_id == existing_run.audit_run_id).all()
+        audit_summary = {
+            "audit_run_id": existing_run.audit_run_id,
+            "data_health": existing_run.data_health,
+            "flags": [
+                {
+                    "flag_id": fl.flag_id,
+                    "rule_id": fl.rule_id,
+                    "record_id": fl.record_id,
+                    "rule_version": fl.rule_version,
+                    "status": fl.outcome,
+                    "severity": fl.severity,
+                    "evidence": fl.evidence or {},
+                    "policy_version": fl.policy_version,
+                    "suggested_action": fl.suggested_action,
+                    "resolution_status": fl.resolution_status,
+                }
+                for fl in db_flags
+            ],
+        }
 
     all_flags = audit_summary.get("flags", [])
     blocking_issues = [f for f in all_flags if f["status"] == "fail" and f["severity"] == "blocking"]

@@ -90,12 +90,10 @@ def get_hr_monthly_summary(
 
     # 1. Gather statistical aggregates from live database
     total_employees = db.query(Employee).filter(Employee.is_active == True).count()
-    if total_employees == 0:
-        total_employees = 30
 
     audit_runs = db.query(AuditRun).filter(AuditRun.period == period).all()
-    total_runs = len(audit_runs) if audit_runs else total_employees
-    blocking_runs = sum(1 for r in audit_runs if r.blocking_count > 0) if audit_runs else 6
+    total_runs = len(audit_runs)
+    blocking_runs = sum(1 for r in audit_runs if r.blocking_count > 0)
 
     # Top recurring flagged rules
     flag_counts = (

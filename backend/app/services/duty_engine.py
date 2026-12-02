@@ -507,18 +507,22 @@ class PayrollEngine:
             paid_days = max(0.0, total_days_in_month - loss_of_pay_days)
             proration_factor = Decimal(str(round(paid_days / total_days_in_month, 4)))
 
-            earned_gross = round(sal.monthly_gross * proration_factor, 2)
-            earned_basic = round(sal.basic_pay * proration_factor, 2)
-            earned_hra = round(sal.hra * proration_factor, 2)
-            earned_special = round(sal.special_allowance * proration_factor, 2)
+            earned_gross = round(Decimal(str(sal.monthly_gross or 0.0)) * proration_factor, 2)
+            earned_basic = round(Decimal(str(sal.basic_pay or 0.0)) * proration_factor, 2)
+            earned_hra = round(Decimal(str(sal.hra or 0.0)) * proration_factor, 2)
+            earned_special = round(Decimal(str(sal.special_allowance or 0.0)) * proration_factor, 2)
 
             # PF: 12% on min(basic, 15000)
-            pf_wage = min(earned_basic, config.pf_wage_ceiling)
-            pf_deduction = round(pf_wage * (config.pf_rate_pct / Decimal("100.0")), 2)
+            pf_ceiling = Decimal(str(config.pf_wage_ceiling or 15000.0))
+            pf_rate = Decimal(str(config.pf_rate_pct or 12.0))
+            pf_wage = min(earned_basic, pf_ceiling)
+            pf_deduction = round(pf_wage * (pf_rate / Decimal("100.0")), 2)
 
             # ESI: 0.75% if gross <= 21000
-            if earned_gross <= config.esi_wage_ceiling:
-                esi_deduction = round(earned_gross * (config.esi_rate_pct / Decimal("100.0")), 2)
+            esi_ceiling = Decimal(str(config.esi_wage_ceiling or 21000.0))
+            esi_rate = Decimal(str(config.esi_rate_pct or 0.75))
+            if earned_gross <= esi_ceiling:
+                esi_deduction = round(earned_gross * (esi_rate / Decimal("100.0")), 2)
             else:
                 esi_deduction = Decimal("0.0")
 

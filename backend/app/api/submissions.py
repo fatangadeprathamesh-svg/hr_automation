@@ -92,16 +92,10 @@ def list_submissions(
     query = db.query(SubmissionPack)
     if actor.role == "employee":
         clean_email = (actor.email or "").strip().lower()
-        candidate_emails = [clean_email]
-        if "@example.com" in clean_email:
-            candidate_emails.append(clean_email.replace("@example.com", "@company.com"))
-        elif "@company.com" in clean_email:
-            candidate_emails.append(clean_email.replace("@company.com", "@example.com"))
-
         emp = db.query(Employee).filter(
             or_(
                 Employee.employee_id == actor.actor_id,
-                *[func.lower(Employee.email) == ce for ce in candidate_emails]
+                func.lower(Employee.email) == clean_email,
             )
         ).first()
         target_id = emp.employee_id if emp else actor.actor_id

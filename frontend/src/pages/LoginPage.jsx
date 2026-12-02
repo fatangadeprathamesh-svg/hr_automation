@@ -15,7 +15,7 @@ import {
   Layers,
   Zap,
 } from 'lucide-react';
-import { login, googleSignIn, getRoleHome, getAuthMode } from '../api';
+import { login, googleSignIn, getRoleHome, getAuthMode, checkBackendHealth } from '../api';
 import ErrorBanner from '../components/common/ErrorBanner';
 import Footer from '../components/layout/Footer';
 
@@ -30,6 +30,7 @@ export default function LoginPage() {
   const [error, setError] = useState(() => location.state?.serverError || null);
   const [loading, setLoading] = useState(false);
   const [isDevMode, setIsDevMode] = useState(false);
+  const [rulesCount, setRulesCount] = useState(9);
 
   useEffect(() => {
     if (location.state?.serverError) {
@@ -42,6 +43,11 @@ export default function LoginPage() {
     getAuthMode().then((res) => {
       if (active) setIsDevMode(Boolean(res?.is_dev));
     });
+    checkBackendHealth().then((res) => {
+      if (active && typeof res?.rules_count === 'number' && res.rules_count > 0) {
+        setRulesCount(res.rules_count);
+      }
+    }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -267,7 +273,7 @@ export default function LoginPage() {
                 <div className="mt-6 space-y-2.5 text-xs text-slate-300">
                   <div className="flex items-center gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>8 deterministic statutory rules</span>
+                    <span>{rulesCount} deterministic statutory rules</span>
                   </div>
                   <div className="flex items-center gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />

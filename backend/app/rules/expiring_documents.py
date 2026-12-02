@@ -23,15 +23,14 @@ class ExpiringDocumentsRule(BaseRule):
                 RuleResult(
                     rule_id=self.rule_id,
                     rule_version=self.rule_version,
-                    status=RuleOutcome.UNKNOWN,
+                    status=RuleOutcome.NOT_APPLICABLE,
                     severity=RuleSeverity.INFO,
                     evidence={
-                        "message": "No compliance documents on file in import / not enough data.",
-                        "data_health_issue": "NO_DOCUMENT_DATA",
+                        "message": "No compliance documents provided in current feed.",
                     },
                     policy_version=policy_version,
-                    suggested_action="Upload statutory identity or compliance documents.",
-                    is_data_health_issue=True,
+                    suggested_action=None,
+                    is_data_health_issue=False,
                 )
             )
             return results

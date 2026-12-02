@@ -297,15 +297,17 @@ class AuditEngine:
     ) -> Dict[str, Any]:
         """
         Executes audit evaluation across all employees for specified or detected periods.
+        Preloads period tables once per month for fast low-CPU performance.
         Logs an immutable hash-chained audit event into the ledger.
         """
+        from collections import defaultdict
         from sqlalchemy import func
+
         # 1. Determine target periods
         periods = set()
         if period:
             periods.add(period)
         else:
-            # Detect periods from operational tables
             for row in db.query(func.strftime("%Y-%m", Attendance.work_date)).distinct().all():
                 if row[0]:
                     periods.add(row[0])
@@ -318,26 +320,132 @@ class AuditEngine:
             if not periods:
                 periods.add("2026-10")
 
-        # 2. Find all employees
+        policy = self.get_or_create_policy(db, None)
         employees = db.query(Employee).all()
+
+        docs_by_emp = defaultdict(list)
+        for d_rec in db.query(Document).all():
+            docs_by_emp[d_rec.employee_id].append(d_rec)
+
+        corrs_by_emp = defaultdict(list)
+        for c_rec in db.query(Correction).all():
+            corrs_by_emp[c_rec.employee_id].append(c_rec)
+
         total_blocking = 0
         total_warning = 0
         total_runs = 0
         sorted_periods = sorted(list(periods))
 
         for p in sorted_periods:
+            start_d, end_d = get_period_date_range(p)
+
+            att_by_emp = defaultdict(list)
+            for rec in db.query(Attendance).filter(Attendance.work_date >= start_d, Attendance.work_date < end_d).all():
+                att_by_emp[rec.employee_id].append(rec)
+
+            leave_by_emp = defaultdict(list)
+            for rec in db.query(Leave).filter(Leave.start_date < end_d, Leave.end_date >= start_d).all():
+                leave_by_emp[rec.employee_id].append(rec)
+
+            ts_by_emp = defaultdict(list)
+            for rec in db.query(Timesheet).filter(Timesheet.work_date >= start_d, Timesheet.work_date < end_d).all():
+                ts_by_emp[rec.employee_id].append(rec)
+
+            exp_by_emp = defaultdict(list)
+            for rec in db.query(ExpenseClaim).filter(ExpenseClaim.claim_date >= start_d, ExpenseClaim.claim_date < end_d).all():
+                exp_by_emp[rec.employee_id].append(rec)
+
+            imports = db.query(SourceImport).filter(SourceImport.covered_period == p).all()
+            is_attendance_feed_complete = True
+            for imp in imports:
+                if imp.source_system == "attendance" and not imp.completeness_flag:
+                    is_attendance_feed_complete = False
+
+            # Clear previous runs/flags for this period cleanly in chunks
+            old_run_ids = [r[0] for r in db.query(AuditRun.audit_run_id).filter(AuditRun.period == p).all()]
+            for i in range(0, len(old_run_ids), 500):
+                chunk_ids = old_run_ids[i:i + 500]
+                db.query(AuditFlag).filter(AuditFlag.audit_run_id.in_(chunk_ids)).delete(synchronize_session=False)
+            if old_run_ids:
+                db.query(AuditRun).filter(AuditRun.period == p).delete(synchronize_session=False)
+            db.flush()
+
+            new_runs = []
+            new_flags = []
+            now_ts = datetime.now(timezone.utc)
+
             for emp in employees:
-                res = self.run_audit(
-                    db=db,
-                    employee_id=emp.employee_id,
-                    period=p,
-                    trigger_source=trigger_source,
-                    commit=False,
+                eid = emp.employee_id
+                context = {
+                    "employee_id": eid,
+                    "period": p,
+                    "attendance": att_by_emp.get(eid, []),
+                    "leave": leave_by_emp.get(eid, []),
+                    "timesheets": ts_by_emp.get(eid, []),
+                    "expense_claims": exp_by_emp.get(eid, []),
+                    "documents": docs_by_emp.get(eid, []),
+                    "corrections": corrs_by_emp.get(eid, []),
+                    "attendance_feed_complete": is_attendance_feed_complete,
+                }
+
+                all_results: List[RuleResult] = []
+                for rule in self.rules:
+                    all_results.extend(rule.evaluate(context, policy.rule_configurations, policy.policy_version))
+
+                blocking_count = sum(
+                    1 for r in all_results
+                    if r.status == RuleOutcome.FAIL and r.severity == RuleSeverity.BLOCKING
                 )
-                total_blocking += res.get("blocking_count", 0)
-                total_warning += res.get("warning_count", 0)
+                warning_count = sum(
+                    1 for r in all_results
+                    if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN)
+                )
+                has_data_health_issue = any(r.is_data_health_issue for r in all_results) or not is_attendance_feed_complete
+                data_health = "incomplete" if has_data_health_issue else "complete"
+                submission_allowed = (blocking_count == 0 and data_health == "complete")
+
+                run_id = generate_uuid()
+                new_runs.append({
+                    "audit_run_id": run_id,
+                    "employee_id": eid,
+                    "period": p,
+                    "policy_version": policy.policy_version,
+                    "trigger_source": trigger_source,
+                    "blocking_count": blocking_count,
+                    "warning_count": warning_count,
+                    "data_health": data_health,
+                    "submission_allowed": submission_allowed,
+                    "created_at": now_ts,
+                })
+
+                for r in all_results:
+                    rec_id = r.evidence.get("record_id")
+                    new_flags.append({
+                        "flag_id": generate_uuid(),
+                        "audit_run_id": run_id,
+                        "rule_id": r.rule_id,
+                        "record_id": str(rec_id) if rec_id else None,
+                        "rule_version": r.rule_version,
+                        "outcome": r.status.value,
+                        "severity": r.severity.value,
+                        "evidence": r.evidence,
+                        "policy_version": r.policy_version,
+                        "suggested_action": r.suggested_action,
+                        "resolution_status": "unresolved" if r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) else "resolved",
+                        "created_at": now_ts,
+                    })
+
+                total_blocking += blocking_count
+                total_warning += warning_count
                 total_runs += 1
-            # Commit once per period for high performance and low lock duration
+
+            # Core bulk INSERT (5-10x faster than ORM bulk_save_objects across thousands of flags)
+            if new_runs:
+                for i in range(0, len(new_runs), 2000):
+                    db.execute(AuditRun.__table__.insert(), new_runs[i:i + 2000])
+            if new_flags:
+                for i in range(0, len(new_flags), 2000):
+                    db.execute(AuditFlag.__table__.insert(), new_flags[i:i + 2000])
             db.commit()
 
         # 3. Write immutable audit ledger event
@@ -361,7 +469,7 @@ class AuditEngine:
                 }
             ))
             db.commit()
-        except Exception as audit_err:
+        except Exception:
             db.rollback()
 
         return {

@@ -3,11 +3,13 @@ import csv
 import time
 import logging
 import re
+import uuid
 from datetime import datetime, date, timezone, time as dtime
 from pathlib import Path
-from typing import Dict, Any, List, Tuple, Optional, Set
+from typing import Dict, Any, List, Tuple, Optional, Set, Callable
 from sqlalchemy import text, or_, func
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 from app.database import SessionLocal
 from app.models.master_hr import MasterUpload, MasterHRRecord
 from app.models.hr import Employee, AuditEvent
@@ -230,6 +232,36 @@ ON CONFLICT(id) DO UPDATE SET
 
 TIME_PATTERN = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?$")
 
+CORE_PERSONAS = {
+    "EMP0001": ("alice@company.com", "Alice Employee", "employee"),
+    "EMP0002": ("bob@company.com", "Bob Manager", "manager"),
+    "EMP0003": ("carol@company.com", "Carol HR Admin", "hr_admin"),
+    "EMP0004": ("irene@company.com", "Irene IC Member", "ic_member"),
+}
+
+
+def _make_rejection(row_num: int, record_id: str, reason: str) -> Dict[str, Any]:
+    """Builds a sanitized rejection entry with zero PII or raw SQL."""
+    return {
+        "row_num": row_num,
+        "record_id": record_id,
+        "reason": reason,
+    }
+
+
+def _sanitize_db_error(exc: Exception) -> str:
+    """Converts raw DB/SQL exceptions into plain-English user-safe reasons."""
+    msg = str(exc).lower()
+    if "employees.email" in msg or ("unique" in msg and "email" in msg):
+        return "Duplicate email address conflicts with another employee record."
+    if "unique" in msg or "duplicate key" in msg or "primary key" in msg:
+        return "Duplicate record identifier conflicts with an existing row."
+    if "not null" in msg or "null value" in msg:
+        return "Missing required database field."
+    if "foreign key" in msg:
+        return "References an employee or parent record that does not exist."
+    return "Database validation error while saving record."
+
 
 class MasterImportService:
 
@@ -245,21 +277,15 @@ class MasterImportService:
         """
         record_id = (row_dict.get("record_id") or "").strip()
         if not record_id:
-            return None, {
-                "row_num": row_num,
-                "record_id": "MISSING",
-                "reason": "Missing required field: record_id",
-                "raw_preview": str(row_dict)[:120],
-            }
+            return None, _make_rejection(row_num, "MISSING", "Missing required field: record_id")
 
         record_type = (row_dict.get("record_type") or "").strip().lower()
         if not record_type or record_type not in VALID_RECORD_TYPES:
-            return None, {
-                "row_num": row_num,
-                "record_id": record_id,
-                "reason": f"Invalid record_type '{record_type}'. Must be one of: {sorted(list(VALID_RECORD_TYPES))}",
-                "raw_preview": str(row_dict)[:120],
-            }
+            return None, _make_rejection(
+                row_num,
+                record_id,
+                f"Invalid record_type '{record_type}'. Must be one of: {sorted(list(VALID_RECORD_TYPES))}",
+            )
 
         emp_id = (row_dict.get("employee_id") or "").strip()
         emp_name = (row_dict.get("employee_name") or "").strip()
@@ -275,84 +301,87 @@ class MasterImportService:
         train_prog = (row_dict.get("training_program") or "").strip()
 
         # Check unknown employee_id for record types referencing employees
-        if record_type in ("attendance", "timesheet", "expense", "leave_request", "leave_balance"):
+        if record_type in ("attendance", "expense", "leave_request", "leave_balance"):
             if not emp_id:
-                return None, {
-                    "row_num": row_num,
-                    "record_id": record_id,
-                    "reason": f"{record_type} requires employee_id",
-                    "raw_preview": str(row_dict)[:120],
-                }
+                return None, _make_rejection(row_num, record_id, f"{record_type} requires employee_id")
             if known_emp_ids is not None and emp_id not in known_emp_ids:
-                return None, {
-                    "row_num": row_num,
-                    "record_id": record_id,
-                    "reason": f"Unknown employee_id '{emp_id}'. No matching employee profile exists.",
-                    "raw_preview": str(row_dict)[:120],
-                }
+                return None, _make_rejection(
+                    row_num,
+                    record_id,
+                    f"Unknown employee_id '{emp_id}'. No matching employee profile exists.",
+                )
+        elif record_type == "timesheet":
+            if not emp_id and not emp_name:
+                return None, _make_rejection(row_num, record_id, "timesheet requires employee_id or employee_name")
+            if emp_id and known_emp_ids is not None and emp_id not in known_emp_ids:
+                return None, _make_rejection(
+                    row_num,
+                    record_id,
+                    f"Unknown employee_id '{emp_id}'. No matching employee profile exists.",
+                )
 
         # Per-type validation
         if record_type == "employee_profile":
             if not emp_id:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "employee_profile requires employee_id", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "employee_profile requires employee_id")
             if not emp_name:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "employee_profile requires employee_name", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "employee_profile requires employee_name")
 
         elif record_type == "attendance":
             if not event_d_str:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "attendance requires event_date", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "attendance requires event_date")
             if clock_in_str and not TIME_PATTERN.match(clock_in_str):
-                return None, {"row_num": row_num, "record_id": record_id, "reason": f"clock_in must be HH:MM format, got '{clock_in_str}'", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, f"clock_in must be HH:MM format, got '{clock_in_str}'")
             # clock_out: blank is completely valid (missing punch case). If present, validate format
             if clock_out_str and not TIME_PATTERN.match(clock_out_str):
-                return None, {"row_num": row_num, "record_id": record_id, "reason": f"clock_out must be HH:MM format, got '{clock_out_str}'", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, f"clock_out must be HH:MM format, got '{clock_out_str}'")
 
         elif record_type == "timesheet":
             if not event_d_str:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "timesheet requires event_date", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "timesheet requires event_date")
             if not status_str:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "timesheet requires status", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "timesheet requires status")
 
         elif record_type == "expense":
             if not event_d_str:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "expense requires event_date", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "expense requires event_date")
             if not exp_cat:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "expense requires expense_category", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "expense requires expense_category")
             # amount required and numeric
             raw_amt = (row_dict.get("amount") or "").strip()
             if not raw_amt:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "expense requires amount", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "expense requires amount")
             try:
                 amt_val = float(raw_amt)
                 if amt_val < 0:
-                    return None, {"row_num": row_num, "record_id": record_id, "reason": f"expense amount cannot be negative, got {amt_val}", "raw_preview": str(row_dict)[:120]}
+                    return None, _make_rejection(row_num, record_id, f"expense amount cannot be negative, got {amt_val}")
             except ValueError:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": f"Invalid numeric amount '{raw_amt}'", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, f"Invalid numeric amount '{raw_amt}'")
             if not receipt_att:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "expense requires receipt_attached (Y/N)", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "expense requires receipt_attached (Y/N)")
 
         elif record_type == "leave_request":
             if not start_d_str or not end_d_str:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "leave_request requires start_date and end_date", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "leave_request requires start_date and end_date")
             if not status_str:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "leave_request requires status", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "leave_request requires status")
 
         elif record_type == "leave_balance":
             pass
 
         elif record_type == "training":
             if not emp_id and not emp_name:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "training requires employee_id or employee_name", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "training requires employee_id or employee_name")
             if not train_prog:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "training requires training_program", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "training requires training_program")
 
         elif record_type == "engagement_survey":
             if not emp_id and not emp_name:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "engagement_survey requires employee_id or employee_name", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "engagement_survey requires employee_id or employee_name")
 
         elif record_type == "applicant":
             if not app_id and not emp_name:
-                return None, {"row_num": row_num, "record_id": record_id, "reason": "applicant requires applicant_id or employee_name", "raw_preview": str(row_dict)[:120]}
+                return None, _make_rejection(row_num, record_id, "applicant requires applicant_id or employee_name")
 
         # Parse and validate dates
         parsed_dates: Dict[str, Optional[date]] = {}
@@ -364,22 +393,20 @@ class MasterImportService:
                 try:
                     parsed_dates[f] = datetime.strptime(raw_val, "%Y-%m-%d").date()
                 except ValueError:
-                    return None, {
-                        "row_num": row_num,
-                        "record_id": record_id,
-                        "reason": f"Invalid date format in '{f}': '{raw_val}' (expected YYYY-MM-DD)",
-                        "raw_preview": str(row_dict)[:120],
-                    }
+                    return None, _make_rejection(
+                        row_num,
+                        record_id,
+                        f"Invalid date format in '{f}': '{raw_val}' (expected YYYY-MM-DD)",
+                    )
 
         # Check start_date <= end_date
         if parsed_dates.get("start_date") and parsed_dates.get("end_date"):
             if parsed_dates["end_date"] < parsed_dates["start_date"]:
-                return None, {
-                    "row_num": row_num,
-                    "record_id": record_id,
-                    "reason": f"end_date ({parsed_dates['end_date']}) cannot be before start_date ({parsed_dates['start_date']})",
-                    "raw_preview": str(row_dict)[:120],
-                }
+                return None, _make_rejection(
+                    row_num,
+                    record_id,
+                    f"end_date ({parsed_dates['end_date']}) cannot be before start_date ({parsed_dates['start_date']})",
+                )
 
         # Parse numeric float fields
         parsed_nums: Dict[str, Optional[float]] = {}
@@ -391,20 +418,18 @@ class MasterImportService:
                 try:
                     val = float(raw_val)
                     if f == "hours_total" and (val < 0.0 or val > 24.0):
-                        return None, {
-                            "row_num": row_num,
-                            "record_id": record_id,
-                            "reason": f"hours_total must be between 0 and 24, got {val}",
-                            "raw_preview": str(row_dict)[:120],
-                        }
+                        return None, _make_rejection(
+                            row_num,
+                            record_id,
+                            f"hours_total must be between 0 and 24, got {val}",
+                        )
                     parsed_nums[f] = val
                 except ValueError:
-                    return None, {
-                        "row_num": row_num,
-                        "record_id": record_id,
-                        "reason": f"Invalid numeric value in '{f}': '{raw_val}'",
-                        "raw_preview": str(row_dict)[:120],
-                    }
+                    return None, _make_rejection(
+                        row_num,
+                        record_id,
+                        f"Invalid numeric value in '{f}': '{raw_val}'",
+                    )
 
         parsed_ints: Dict[str, Optional[int]] = {}
         for f in NUMERIC_INT_FIELDS:
@@ -415,12 +440,11 @@ class MasterImportService:
                 try:
                     parsed_ints[f] = int(float(raw_val))
                 except ValueError:
-                    return None, {
-                        "row_num": row_num,
-                        "record_id": record_id,
-                        "reason": f"Invalid integer value in '{f}': '{raw_val}'",
-                        "raw_preview": str(row_dict)[:120],
-                    }
+                    return None, _make_rejection(
+                        row_num,
+                        record_id,
+                        f"Invalid integer value in '{f}': '{raw_val}'",
+                    )
 
         email_val = (row_dict.get("email") or "").strip() or None
         proj_code = (row_dict.get("project_code") or "").strip() or None
@@ -493,6 +517,59 @@ class MasterImportService:
 
         return record_params, None
 
+    @staticmethod
+    def _execute_isolated(
+        db: Session,
+        upload_id: str,
+        sql_str: str,
+        items: List[Dict[str, Any]],
+        metas: List[Dict[str, Any]],
+        rej_writer,
+        rejected_details: List[Dict[str, Any]],
+        rejected_db_keys: Set[Tuple[int, str]],
+    ) -> Tuple[int, int]:
+        """
+        Executes a parameterized batch inside a SAVEPOINT.
+        On failure, binary-splits recursively down to single rows so bad rows
+        are isolated into rejected_details and good rows load cleanly.
+        Returns (succeeded_count, newly_rejected_count).
+        """
+        if not items:
+            return 0, 0
+        try:
+            with db.begin_nested():
+                db.execute(text(sql_str), items)
+            return len(items), 0
+        except Exception as exc:
+            if len(items) == 1:
+                meta = metas[0]
+                key = (meta["row_num"], meta["record_id"])
+                logger.warning(
+                    "Upload %s isolated row failure at row=%s record_id=%s: %s",
+                    upload_id,
+                    meta["row_num"],
+                    meta["record_id"],
+                    exc,
+                )
+                if key not in rejected_db_keys:
+                    rejected_db_keys.add(key)
+                    reason = _sanitize_db_error(exc)
+                    rej = _make_rejection(meta["row_num"], meta["record_id"], reason)
+                    rej_writer.writerow([rej["row_num"], rej["record_id"], rej["reason"]])
+                    if len(rejected_details) < 5000:
+                        rejected_details.append(rej)
+                    return 0, 1
+                return 0, 0
+
+            mid = len(items) // 2
+            ok1, rej1 = MasterImportService._execute_isolated(
+                db, upload_id, sql_str, items[:mid], metas[:mid], rej_writer, rejected_details, rejected_db_keys
+            )
+            ok2, rej2 = MasterImportService._execute_isolated(
+                db, upload_id, sql_str, items[mid:], metas[mid:], rej_writer, rejected_details, rejected_db_keys
+            )
+            return ok1 + ok2, rej1 + rej2
+
     @classmethod
     def process_upload_task(
         cls,
@@ -502,15 +579,16 @@ class MasterImportService:
         actor_org: str,
         actor_role: str,
         db: Optional[Session] = None,
+        replace_all: bool = False,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
     ):
         """
         Background task:
         1. Pre-scans employee profiles to discover valid employee IDs.
-        2. Streams CSV in chunks, validates every row, performs bulk UPSERT into master_hr_records.
-        3. Maps validated rows into operational audit tables (employees, attendance, timesheets,
-           expense_claims, leave, leave_balances).
-        4. Reconciles user accounts with employees (e.g. alice@company.com -> EMP0001).
-        5. Triggers background evaluation of the rules engine across all employees.
+        2. Streams CSV in chunks, validates every row, enforces persona & email collision rules.
+        3. Executes isolated batch UPSERTs with SAVEPOINT chunk/row-by-row fallback.
+        4. Reconciles user accounts strictly by email (never on rejected collisions).
+        5. Runs rules engine evaluation across affected periods.
         """
         start_time = time.time()
         close_db = False
@@ -518,6 +596,7 @@ class MasterImportService:
             db = SessionLocal()
             close_db = True
         rejected_file_path = Path(file_path).parent / f"rejected_{upload_id}.csv"
+        active_stage = "validated"
 
         try:
             upload = db.query(MasterUpload).filter(MasterUpload.id == upload_id).first()
@@ -526,11 +605,28 @@ class MasterImportService:
                 return
 
             upload.status = "processing"
+            stages = {
+                "uploaded": {
+                    "status": "done",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "filename": upload.filename,
+                },
+                "validated": {
+                    "status": "in_progress",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+                "mapped": {"status": "pending"},
+                "evaluated": {"status": "pending"},
+                "dashboards_updated": {"status": "pending"},
+            }
+            upload.pipeline_stages = dict(stages)
             db.commit()
 
             if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
                 upload.status = "failed"
                 upload.error_message = "Uploaded file is empty (0 bytes)."
+                stages["validated"] = {"status": "failed", "error": upload.error_message, "timestamp": datetime.now(timezone.utc).isoformat()}
+                upload.pipeline_stages = dict(stages)
                 db.commit()
                 return
 
@@ -548,6 +644,8 @@ class MasterImportService:
                 except StopIteration:
                     upload.status = "failed"
                     upload.error_message = "CSV file has no header row."
+                    stages["validated"] = {"status": "failed", "error": upload.error_message, "timestamp": datetime.now(timezone.utc).isoformat()}
+                    upload.pipeline_stages = dict(stages)
                     db.commit()
                     return
 
@@ -557,33 +655,19 @@ class MasterImportService:
                     header_map[norm_col] = idx
 
                 # Check essential header columns
-                missing_essential = []
-                for essential in ["record_id", "record_type"]:
-                    if essential not in header_map:
-                        missing_essential.append(essential)
-
+                missing_essential = [e for e in ("record_id", "record_type") if e not in header_map]
                 if missing_essential:
                     upload.status = "failed"
                     upload.error_message = f"Missing required column(s): {', '.join(missing_essential)}."
+                    stages["validated"] = {"status": "failed", "error": upload.error_message, "timestamp": datetime.now(timezone.utc).isoformat()}
+                    upload.pipeline_stages = dict(stages)
                     db.commit()
                     return
 
-                stages = {
-                    "uploaded": {
-                        "status": "done",
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                        "filename": upload.filename,
-                    },
-                    "validated": {
-                        "status": "in_progress",
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    },
-                    "mapped": {"status": "pending"},
-                    "evaluated": {"status": "pending"},
-                    "dashboards_updated": {"status": "pending"},
-                }
-                upload.pipeline_stages = stages
-                db.commit()
+                # If user explicitly selected "Replace all data", clear prior imported operational rows safely
+                if replace_all:
+                    from app.services.purge_service import purge_all_demo_data
+                    purge_all_demo_data(db, actor_id=actor_id, actor_role=actor_role)
 
                 # Ensure source_imports record exists for foreign key constraints
                 db.execute(text("""
@@ -592,14 +676,26 @@ class MasterImportService:
                 """), {"import_id": upload_id, "organization_id": actor_org})
                 db.commit()
 
-                # Pre-scan file to collect employee_ids defined in employee_profile rows
-                known_emp_ids = set(r[0] for r in db.query(Employee.employee_id).all())
+                # Load existing employees for collision detection & known IDs
+                existing_employees: Dict[str, Tuple[str, Optional[str]]] = {}
+                existing_email_to_eid: Dict[str, str] = {}
+                for emp_row in db.query(Employee.employee_id, Employee.full_name, Employee.email).all():
+                    e_eid = emp_row[0]
+                    e_name = (emp_row[1] or "").strip()
+                    e_mail = (emp_row[2] or "").strip().lower() or None
+                    existing_employees[e_eid] = (e_name, e_mail)
+                    if e_mail:
+                        existing_email_to_eid[e_mail] = e_eid
+
+                known_emp_ids = set(existing_employees.keys())
                 f.seek(0)
                 scan_reader = csv.reader(f, delimiter=delimiter)
                 next(scan_reader, None)  # skip header
                 rec_type_idx = header_map.get("record_type")
                 emp_id_idx = header_map.get("employee_id")
+                total_estimated_rows = 0
                 for scan_row in scan_reader:
+                    total_estimated_rows += 1
                     if rec_type_idx is not None and rec_type_idx < len(scan_row):
                         if scan_row[rec_type_idx].strip().lower() == "employee_profile":
                             if emp_id_idx is not None and emp_id_idx < len(scan_row):
@@ -625,30 +721,125 @@ class MasterImportService:
                 }
 
                 batch_params: List[Dict[str, Any]] = []
+                batch_params_meta: List[Dict[str, Any]] = []
                 batch_employees: List[Dict[str, Any]] = []
+                batch_employees_meta: List[Dict[str, Any]] = []
                 batch_attendance: List[Dict[str, Any]] = []
+                batch_attendance_meta: List[Dict[str, Any]] = []
                 batch_timesheets: List[Dict[str, Any]] = []
+                batch_timesheets_meta: List[Dict[str, Any]] = []
                 batch_expenses: List[Dict[str, Any]] = []
+                batch_expenses_meta: List[Dict[str, Any]] = []
                 batch_leaves: List[Dict[str, Any]] = []
+                batch_leaves_meta: List[Dict[str, Any]] = []
                 batch_leave_balances: List[Dict[str, Any]] = []
+                batch_leave_balances_meta: List[Dict[str, Any]] = []
+
                 rejected_details: List[Dict[str, Any]] = []
-                BATCH_SIZE = 5000
+                rejected_db_keys: Set[Tuple[int, str]] = set()
+                seen_email_in_file: Dict[str, str] = {}
+                collided_emp_ids: Set[str] = set()
+                had_collision = False
+                BATCH_SIZE = 2000
+
+                def _flush_batches(rej_writer_obj):
+                    nonlocal accepted_rows, rejected_rows, active_stage
+                    if not batch_params and not batch_employees:
+                        return
+                    prev_stage = active_stage
+                    active_stage = "mapped"
+                    stages["mapped"] = {"status": "in_progress", "timestamp": datetime.now(timezone.utc).isoformat()}
+                    upload.pipeline_stages = dict(stages)
+
+                    if batch_params:
+                        _, newly_rej = cls._execute_isolated(
+                            db, upload_id, UPSERT_SQL, batch_params, batch_params_meta,
+                            rej_writer_obj, rejected_details, rejected_db_keys
+                        )
+                        if newly_rej:
+                            accepted_rows = max(0, accepted_rows - newly_rej)
+                            rejected_rows += newly_rej
+                        batch_params.clear()
+                        batch_params_meta.clear()
+
+                    table_flushes = [
+                        ("employees", UPSERT_EMPLOYEE_SQL, batch_employees, batch_employees_meta),
+                        ("attendance", UPSERT_ATTENDANCE_SQL, batch_attendance, batch_attendance_meta),
+                        ("timesheets", UPSERT_TIMESHEET_SQL, batch_timesheets, batch_timesheets_meta),
+                        ("expenses", UPSERT_EXPENSE_SQL, batch_expenses, batch_expenses_meta),
+                        ("leave", UPSERT_LEAVE_SQL, batch_leaves, batch_leaves_meta),
+                        ("leave_balances", UPSERT_LEAVE_BALANCE_SQL, batch_leave_balances, batch_leave_balances_meta),
+                    ]
+                    for tbl_key, sql_stmt, rows_buf, meta_buf in table_flushes:
+                        if rows_buf:
+                            ok_cnt, rej_cnt = cls._execute_isolated(
+                                db, upload_id, sql_stmt, rows_buf, meta_buf,
+                                rej_writer_obj, rejected_details, rejected_db_keys
+                            )
+                            mapped_counts[tbl_key] += ok_cnt
+                            if rej_cnt:
+                                accepted_rows = max(0, accepted_rows - rej_cnt)
+                                rejected_rows += rej_cnt
+                            rows_buf.clear()
+                            meta_buf.clear()
+
+                    upload.total_rows = total_rows
+                    upload.accepted_rows = accepted_rows
+                    upload.rejected_rows = rejected_rows
+                    upload.duration_seconds = round(time.time() - start_time, 2)
+                    upload.pipeline_stages = dict(stages)
+                    db.commit()
+                    active_stage = prev_stage
 
                 with open(rejected_file_path, "w", encoding="utf-8", newline="") as rej_f:
                     rej_writer = csv.writer(rej_f)
-                    rej_writer.writerow(["row_num", "record_id", "reason", "raw_preview"])
+                    rej_writer.writerow(["row_num", "record_id", "reason"])
 
                     for row_idx, row in enumerate(reader, start=2):
                         total_rows += 1
 
                         row_dict = {}
                         for col_name, col_idx in header_map.items():
-                            if col_idx < len(row):
-                                row_dict[col_name] = row[col_idx]
-                            else:
-                                row_dict[col_name] = ""
+                            row_dict[col_name] = row[col_idx] if col_idx < len(row) else ""
 
                         parsed, rejection = cls.validate_and_parse_row(row_dict, row_idx, known_emp_ids)
+
+                        if not rejection:
+                            rec_type = parsed["record_type"]
+                            rec_id = parsed["record_id"]
+                            e_id = parsed["employee_id"]
+
+                            # Check persona/existing employee ID collision and email uniqueness before accepting
+                            if rec_type == "employee_profile" and e_id:
+                                email_val = (parsed["email"] or "").strip().lower() or None
+                                incoming_name = (parsed["employee_name"] or "").strip()
+
+                                if not replace_all and e_id in existing_employees:
+                                    ex_name, ex_email = existing_employees[e_id]
+                                    name_diff = bool(incoming_name and ex_name and incoming_name.lower() != ex_name.lower())
+                                    email_diff = bool(email_val and ex_email and email_val != ex_email)
+                                    if name_diff or email_diff:
+                                        had_collision = True
+                                        collided_emp_ids.add(e_id)
+                                        rejection = _make_rejection(row_idx, rec_id, "ID collision with existing employee")
+
+                                if not rejection and email_val is not None:
+                                    if not replace_all and email_val in existing_email_to_eid and existing_email_to_eid[email_val] != e_id:
+                                        rejection = _make_rejection(
+                                            row_idx,
+                                            rec_id,
+                                            f"Duplicate email address already assigned to employee {existing_email_to_eid[email_val]}",
+                                        )
+                                    elif email_val in seen_email_in_file and seen_email_in_file[email_val] != e_id:
+                                        rejection = _make_rejection(
+                                            row_idx,
+                                            rec_id,
+                                            f"Duplicate email address in upload (conflicts with employee {seen_email_in_file[email_val]})",
+                                        )
+                                    else:
+                                        seen_email_in_file[email_val] = e_id
+                            elif not replace_all and e_id and e_id in collided_emp_ids:
+                                rejection = _make_rejection(row_idx, rec_id, "ID collision with existing employee")
 
                         if rejection:
                             rejected_rows += 1
@@ -656,37 +847,34 @@ class MasterImportService:
                                 rejection["row_num"],
                                 rejection["record_id"],
                                 rejection["reason"],
-                                rejection["raw_preview"]
                             ])
                             if len(rejected_details) < 5000:
                                 rejected_details.append(rejection)
                         else:
                             parsed["upload_id"] = upload_id
+                            row_meta = {"row_num": row_idx, "record_id": parsed["record_id"]}
                             batch_params.append(parsed)
+                            batch_params_meta.append(row_meta)
                             accepted_rows += 1
 
-                            # Prepare operational table mappings
                             rec_type = parsed["record_type"]
                             rec_id = parsed["record_id"]
                             e_id = parsed["employee_id"]
 
                             if rec_type == "employee_profile":
-                                email_val = parsed["email"]
-                                if not email_val:
-                                    fn = parsed["first_name"] or "emp"
-                                    ln = parsed["last_name"] or e_id
-                                    email_val = f"{fn.lower().strip()}.{ln.lower().strip()}@company.com"
+                                email_val = (parsed["email"] or "").strip().lower() or None
                                 is_act = (parsed["employee_status"] != "Terminated")
                                 batch_employees.append({
                                     "employee_id": e_id,
                                     "organization_id": actor_org,
-                                    "email": email_val.strip().lower(),
+                                    "email": email_val,
                                     "full_name": parsed["employee_name"] or f"Employee {e_id}",
                                     "manager": parsed["manager"],
                                     "hire_date": parsed["hire_date"] or date(2025, 1, 1),
                                     "termination_date": parsed["exit_date"],
                                     "is_active": is_act,
                                 })
+                                batch_employees_meta.append(row_meta)
 
                             elif rec_type == "attendance":
                                 ev_date = parsed["event_date"]
@@ -718,8 +906,9 @@ class MasterImportService:
                                     "overtime_approved": parsed["overtime_approved"] or "N",
                                     "upload_id": upload_id,
                                 })
+                                batch_attendance_meta.append(row_meta)
 
-                            elif rec_type == "timesheet":
+                            elif rec_type == "timesheet" and e_id:
                                 st_raw = parsed["status"] or "Approved"
                                 appr_state = "pending" if st_raw.lower() in ("unapproved", "pending") else "approved"
                                 batch_timesheets.append({
@@ -733,10 +922,10 @@ class MasterImportService:
                                     "approval_state": appr_state,
                                     "upload_id": upload_id,
                                 })
+                                batch_timesheets_meta.append(row_meta)
 
                             elif rec_type == "expense":
                                 rec_att = parsed["receipt_attached"] or "N"
-                                rec_ref = None
                                 batch_expenses.append({
                                     "id": f"EXP_{rec_id}",
                                     "organization_id": actor_org,
@@ -745,10 +934,11 @@ class MasterImportService:
                                     "claim_date": parsed["event_date"],
                                     "category": parsed["expense_category"] or parsed["category"] or "General",
                                     "amount": parsed["amount"] or 0.0,
-                                    "receipt_reference": rec_ref,
+                                    "receipt_reference": None,
                                     "receipt_attached": rec_att,
                                     "upload_id": upload_id,
                                 })
+                                batch_expenses_meta.append(row_meta)
 
                             elif rec_type == "leave_request":
                                 batch_leaves.append({
@@ -763,6 +953,7 @@ class MasterImportService:
                                     "approval_state": parsed["status"] or "Approved",
                                     "upload_id": upload_id,
                                 })
+                                batch_leaves_meta.append(row_meta)
 
                             elif rec_type == "leave_balance":
                                 ltype = parsed["category"] or "Annual"
@@ -774,74 +965,17 @@ class MasterImportService:
                                     "taken": parsed["leave_taken_so_far"] or 0.0,
                                     "remaining": parsed["leave_remaining"] or 12.0,
                                 })
+                                batch_leave_balances_meta.append(row_meta)
 
-                        # Execute batch insert every BATCH_SIZE rows
                         if len(batch_params) >= BATCH_SIZE:
-                            db.execute(text(UPSERT_SQL), batch_params)
-                            if batch_employees:
-                                mapped_counts["employees"] += len(batch_employees)
-                                db.execute(text(UPSERT_EMPLOYEE_SQL), batch_employees)
-                                batch_employees.clear()
-                            if batch_attendance:
-                                mapped_counts["attendance"] += len(batch_attendance)
-                                db.execute(text(UPSERT_ATTENDANCE_SQL), batch_attendance)
-                                batch_attendance.clear()
-                            if batch_timesheets:
-                                mapped_counts["timesheets"] += len(batch_timesheets)
-                                db.execute(text(UPSERT_TIMESHEET_SQL), batch_timesheets)
-                                batch_timesheets.clear()
-                            if batch_expenses:
-                                mapped_counts["expenses"] += len(batch_expenses)
-                                db.execute(text(UPSERT_EXPENSE_SQL), batch_expenses)
-                                batch_expenses.clear()
-                            if batch_leaves:
-                                mapped_counts["leave"] += len(batch_leaves)
-                                db.execute(text(UPSERT_LEAVE_SQL), batch_leaves)
-                                batch_leaves.clear()
-                            if batch_leave_balances:
-                                mapped_counts["leave_balances"] += len(batch_leave_balances)
-                                db.execute(text(UPSERT_LEAVE_BALANCE_SQL), batch_leave_balances)
-                                batch_leave_balances.clear()
-
-                            db.commit()
-                            batch_params.clear()
-
-                            upload.total_rows = total_rows
-                            upload.accepted_rows = accepted_rows
-                            upload.rejected_rows = rejected_rows
-                            upload.duration_seconds = round(time.time() - start_time, 2)
-                            db.commit()
+                            _flush_batches(rej_writer)
+                            if progress_cb:
+                                progress_cb(total_rows, total_estimated_rows, "Importing records...")
 
                     # Flush remaining rows
-                    if batch_params:
-                        db.execute(text(UPSERT_SQL), batch_params)
-                        batch_params.clear()
-                    if batch_employees:
-                        mapped_counts["employees"] += len(batch_employees)
-                        db.execute(text(UPSERT_EMPLOYEE_SQL), batch_employees)
-                        batch_employees.clear()
-                    if batch_attendance:
-                        mapped_counts["attendance"] += len(batch_attendance)
-                        db.execute(text(UPSERT_ATTENDANCE_SQL), batch_attendance)
-                        batch_attendance.clear()
-                    if batch_timesheets:
-                        mapped_counts["timesheets"] += len(batch_timesheets)
-                        db.execute(text(UPSERT_TIMESHEET_SQL), batch_timesheets)
-                        batch_timesheets.clear()
-                    if batch_expenses:
-                        mapped_counts["expenses"] += len(batch_expenses)
-                        db.execute(text(UPSERT_EXPENSE_SQL), batch_expenses)
-                        batch_expenses.clear()
-                    if batch_leaves:
-                        mapped_counts["leave"] += len(batch_leaves)
-                        db.execute(text(UPSERT_LEAVE_SQL), batch_leaves)
-                        batch_leaves.clear()
-                    if batch_leave_balances:
-                        mapped_counts["leave_balances"] += len(batch_leave_balances)
-                        db.execute(text(UPSERT_LEAVE_BALANCE_SQL), batch_leave_balances)
-                        batch_leave_balances.clear()
-
-                    db.commit()
+                    _flush_batches(rej_writer)
+                    if progress_cb:
+                        progress_cb(total_rows, total_estimated_rows, "Running statutory audit evaluation...")
 
                 # Pipeline Stage 2 & 3 complete
                 stages["validated"] = {
@@ -856,11 +990,12 @@ class MasterImportService:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "tables": mapped_counts,
                 }
+                active_stage = "evaluated"
                 stages["evaluated"] = {
                     "status": "in_progress",
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
-                upload.pipeline_stages = stages
+                upload.pipeline_stages = dict(stages)
                 db.commit()
 
                 # Ensure source_imports record exists for foreign key constraints
@@ -870,19 +1005,19 @@ class MasterImportService:
                 """), {"import_id": upload_id, "organization_id": actor_org})
                 db.commit()
 
-            # Link user accounts to employees
-            try:
-                cls.reconcile_users_with_employees(db)
-            except Exception as link_err:
-                logger.warning("Error reconciling user accounts with employees: %s", link_err)
-                db.rollback()
+            # Reconcile user accounts ONLY when no ID collision occurred (A4)
+            if not had_collision:
+                try:
+                    cls.reconcile_users_with_employees(db)
+                except Exception as link_err:
+                    logger.warning("Error reconciling user accounts with employees: %s", link_err)
+                    db.rollback()
 
-            duration = time.time() - start_time
-            upload.status = "done"
+            upload.status = "evaluating"
             upload.total_rows = total_rows
             upload.accepted_rows = accepted_rows
             upload.rejected_rows = rejected_rows
-            upload.duration_seconds = round(duration, 2)
+            upload.duration_seconds = round(time.time() - start_time, 2)
             upload.rejected_details = rejected_details
             db.commit()
 
@@ -901,12 +1036,13 @@ class MasterImportService:
                         "total_rows": total_rows,
                         "accepted_rows": accepted_rows,
                         "rejected_rows": rejected_rows,
-                        "duration_seconds": round(duration, 2),
+                        "duration_seconds": round(time.time() - start_time, 2),
                     }
                 ))
                 db.commit()
             except Exception as audit_err:
                 logger.warning("Audit event recording failed for upload %s: %s", upload_id, audit_err)
+                db.rollback()
 
             # Trigger background evaluation of rules engine
             eval_res = {}
@@ -915,9 +1051,28 @@ class MasterImportService:
                 eval_res = engine.evaluate_all_employees(db, trigger_source="import_completed")
                 logger.info("Evaluation completed after import: %s", eval_res)
             except Exception as eval_err:
-                logger.warning("Rules evaluation failed after import: %s", eval_err)
+                req_ref = uuid.uuid4().hex[:10]
+                logger.exception("Rules evaluation failed after import %s [ref=%s]: %s", upload_id, req_ref, eval_err)
+                db.rollback()
+                upload.status = "failed"
+                upload.error_message = f"Rules evaluation failed (ref: {req_ref})."
+                stages["evaluated"] = {
+                    "status": "failed",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "error": upload.error_message,
+                }
+                upload.pipeline_stages = dict(stages)
+                db.commit()
+                return
 
-            # Complete stages 4 and 5
+            # Invalidate caches BEFORE marking upload 'done' so immediate polls see fresh periods & metrics
+            try:
+                from app.api.audit import invalidate_audit_cache
+                invalidate_audit_cache()
+            except Exception:
+                pass
+
+            # Complete stages 4 and 5, and mark upload 'done'
             stages["evaluated"] = {
                 "status": "done",
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -927,37 +1082,47 @@ class MasterImportService:
                 "total_blocking": eval_res.get("total_blocking", 0),
                 "total_warning": eval_res.get("total_warning", 0),
             }
+            active_stage = "dashboards_updated"
             stages["dashboards_updated"] = {
                 "status": "done",
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            upload.pipeline_stages = stages
+            upload.pipeline_stages = dict(stages)
+            upload.duration_seconds = round(time.time() - start_time, 2)
+            upload.status = "done"
             db.commit()
 
-            try:
-                from app.api.audit import invalidate_audit_cache
-                invalidate_audit_cache()
-            except Exception:
-                pass
-
         except Exception as e:
-            logger.exception("Error processing master upload %s: %s", upload_id, e)
+            req_ref = uuid.uuid4().hex[:10]
+            logger.exception("Error processing master upload %s [ref=%s]: %s", upload_id, req_ref, e)
+            safe_err = f"Import interrupted at '{active_stage}' stage (ref: {req_ref})."
             try:
+                db.rollback()
                 upload = db.query(MasterUpload).filter(MasterUpload.id == upload_id).first()
                 if upload:
                     upload.status = "failed"
-                    upload.error_message = str(e)
-                    if upload.pipeline_stages:
-                        st = dict(upload.pipeline_stages)
-                        for s_name in ["validated", "mapped", "evaluated", "dashboards_updated"]:
-                            if st.get(s_name, {}).get("status") == "in_progress":
-                                st[s_name]["status"] = "failed"
-                                st[s_name]["error"] = str(e)
-                                break
-                        upload.pipeline_stages = st
+                    upload.error_message = safe_err
+                    st = dict(upload.pipeline_stages or {
+                        "uploaded": {"status": "done"},
+                        "validated": {"status": "pending"},
+                        "mapped": {"status": "pending"},
+                        "evaluated": {"status": "pending"},
+                        "dashboards_updated": {"status": "pending"},
+                    })
+                    stage_order = ["validated", "mapped", "evaluated", "dashboards_updated"]
+                    for s_name in stage_order:
+                        if s_name == active_stage:
+                            st[s_name] = {**(st.get(s_name) or {}), "status": "failed", "error": safe_err}
+                            break
+                        elif (st.get(s_name) or {}).get("status") == "in_progress":
+                            st[s_name] = {**(st.get(s_name) or {}), "status": "done"}
+                    upload.pipeline_stages = st
                     db.commit()
             except Exception:
-                pass
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
         finally:
             if close_db:
                 db.close()
@@ -970,73 +1135,64 @@ class MasterImportService:
     @classmethod
     def reconcile_users_with_employees(cls, db: Session):
         """
-        Matches user accounts (UserAuth) to employee profiles by email.
-        Supports company.com and example.com alias variations.
-        (alice@company.com -> EMP0001, bob@company.com -> EMP0002,
-         carol@company.com -> EMP0003, irene@company.com -> EMP0004).
+        Ensures the four core personas (EMP0001-EMP0004) exist and links user accounts
+        strictly by matching email address (never rewriting personas on ID collision).
         """
-        users = db.query(UserAuth).all()
-        for u in users:
-            clean_email = u.email.strip().lower()
-            candidate_emails = [clean_email]
-
-            if "@company.com" in clean_email:
-                pfx = clean_email.split("@")[0]
-                candidate_emails.append(f"{pfx}@example.com")
-                if pfx == "bob":
-                    candidate_emails.append("bob.manager@example.com")
-                elif pfx == "carol":
-                    candidate_emails.append("carol.hr@example.com")
-                elif pfx == "irene":
-                    candidate_emails.append("irene.ic@example.com")
-            elif "@example.com" in clean_email:
-                pfx = clean_email.split("@")[0].replace(".manager", "").replace(".hr", "").replace(".ic", "")
-                candidate_emails.append(f"{pfx}@company.com")
-
-            # Check if any employee matches
-            emp = db.query(Employee).filter(
-                or_(*[func.lower(Employee.email) == ce.lower() for ce in candidate_emails])
-            ).first()
-
-            if emp and u.employee_id != emp.employee_id:
-                u.employee_id = emp.employee_id
-                db.commit()
-
-        # Ensure core personas exist with valid credentials and linked IDs
-        core_demo_personas = [
-            ("alice@company.com", "EMP0001", "Alice Employee", "employee"),
-            ("bob@company.com", "EMP0002", "Bob Manager", "manager"),
-            ("carol@company.com", "EMP0003", "Carol HR Admin", "hr_admin"),
-            ("irene@company.com", "EMP0004", "Irene IC Member", "ic_member"),
-        ]
         from app.auth.service import hash_password
         default_hash = hash_password("Password123!")
 
-        for c_email, c_eid, c_name, c_role in core_demo_personas:
-            u = db.query(UserAuth).filter(func.lower(UserAuth.email) == c_email).first()
-            emp = db.query(Employee).filter(
-                or_(
-                    func.lower(Employee.email) == c_email,
-                    Employee.employee_id == c_eid
-                )
-            ).first()
-            resolved_eid = emp.employee_id if emp else c_eid
+        for c_eid, (c_email, c_name, c_role) in CORE_PERSONAS.items():
+            emp = db.query(Employee).filter(func.lower(Employee.email) == c_email).first()
+            if not emp:
+                # Only create missing persona if employee_id isn't held by someone else
+                by_id = db.query(Employee).filter(Employee.employee_id == c_eid).first()
+                if not by_id:
+                    emp = Employee(
+                        employee_id=c_eid,
+                        organization_id="ORG_DEMO_01",
+                        email=c_email,
+                        full_name=c_name,
+                        hire_date=date(2025, 1, 1),
+                        is_active=True,
+                    )
+                    db.add(emp)
+                    db.flush()
 
+            resolved_eid = emp.employee_id if emp else c_eid
+            u = db.query(UserAuth).filter(func.lower(UserAuth.email) == c_email).first()
             if not u:
-                u = UserAuth(
-                    employee_id=resolved_eid,
-                    organization_id=emp.organization_id if emp else "ORG_DEMO_01",
-                    email=c_email,
-                    password_hash=default_hash,
-                    role=c_role,
-                    is_verified=True,
-                )
-                db.add(u)
+                # Avoid PK/unique collision on employee_id before inserting
+                if not db.query(UserAuth).filter(UserAuth.employee_id == resolved_eid).first():
+                    db.add(UserAuth(
+                        employee_id=resolved_eid,
+                        organization_id=emp.organization_id if emp else "ORG_DEMO_01",
+                        email=c_email,
+                        password_hash=default_hash,
+                        role=c_role,
+                        is_verified=True,
+                    ))
             else:
-                if u.employee_id != resolved_eid:
-                    u.employee_id = resolved_eid
+                if emp and u.employee_id != emp.employee_id:
+                    other = db.query(UserAuth).filter(UserAuth.employee_id == emp.employee_id).first()
+                    if not other:
+                        u.employee_id = emp.employee_id
                 if not u.password_hash:
                     u.password_hash = default_hash
                 u.role = c_role
                 u.is_verified = True
+
+        # Strict email-only reconciliation for any additional signed-up user accounts
+        users = db.query(UserAuth).all()
+        for u in users:
+            clean_email = (u.email or "").strip().lower()
+            if not clean_email or clean_email in {p[0] for p in CORE_PERSONAS.values()}:
+                continue
+            emp = db.query(Employee).filter(
+                Employee.email.isnot(None),
+                func.lower(Employee.email) == clean_email,
+            ).first()
+            if emp and u.employee_id != emp.employee_id:
+                other = db.query(UserAuth).filter(UserAuth.employee_id == emp.employee_id).first()
+                if not other:
+                    u.employee_id = emp.employee_id
         db.commit()

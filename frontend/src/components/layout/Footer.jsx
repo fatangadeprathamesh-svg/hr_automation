@@ -17,7 +17,9 @@ export default function Footer({ className = '' }) {
           <p className="font-medium text-slate-700 dark:text-slate-300">
             &copy; {SITE_CONFIG.year} {SITE_CONFIG.ownerName}. All rights reserved.
           </p>
-          <p className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-1">
+          <p className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-2">
+            <span>Demo environment - synthetic data</span>
+            <span aria-hidden="true">&bull;</span>
             <span>{SITE_CONFIG.hackathonNote}</span>
           </p>
         </div>

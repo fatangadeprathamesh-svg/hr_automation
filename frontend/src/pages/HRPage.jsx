@@ -4,10 +4,13 @@ import {
   fetchSubmissions,
   decideSubmission,
   createExportPack,
+  downloadExportFile,
   fetchHrAiSummary,
   rerunAudit,
   fetchAuditPeriods,
   fetchSyncStatus,
+  loadThreeMonthDemo,
+  getUploadStatus,
 } from '../api';
 import GlassCard from '../components/common/GlassCard';
 import StatsCard from '../components/common/StatsCard';
@@ -50,6 +53,7 @@ export default function HRPage() {
   const [selectedMonth, setSelectedMonth] = useState('2026-10');
   const [availableMonths, setAvailableMonths] = useState(['2026-10', '2026-09', '2026-08']);
   const [isRerunning, setIsRerunning] = useState(false);
+  const [isLoadingDemo3Mo, setIsLoadingDemo3Mo] = useState(false);
   const [metrics, setMetrics] = useState(null);
   const [syncStatus, setSyncStatus] = useState(null);
   const [submissions, setSubmissions] = useState([]);
@@ -66,6 +70,7 @@ export default function HRPage() {
 
   // Export action state
   const [exportingId, setExportingId] = useState(null);
+  const [exportRuns, setExportRuns] = useState({});
 
   // Phase 9: AI Executive Briefing state
   const [aiSummary, setAiSummary] = useState(null);
@@ -98,7 +103,17 @@ export default function HRPage() {
       }
     }
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    const onSeedReady = () => {
+      fetchAuditPeriods().then((res) => {
+        if (res?.periods?.length) setAvailableMonths(res.periods);
+      }).catch(() => {});
+      loadData(selectedMonth, true);
+    };
+    window.addEventListener('hr_seed_ready', onSeedReady);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('hr_seed_ready', onSeedReady);
+    };
   }, [selectedMonth]);
 
   async function loadData(month, isBackground = false) {
@@ -172,7 +187,10 @@ export default function HRPage() {
     setError(null);
     try {
       const res = await createExportPack(snapshotId);
-      setSuccessMsg(`Export Pack Generated! Stored as frozen dual PDF & JSON package.`);
+      if (res?.export_run_id) {
+        setExportRuns((prev) => ({ ...prev, [snapshotId]: res }));
+      }
+      setSuccessMsg(`Export Pack Generated! Ready to download as frozen PDF & JSON files.`);
     } catch (err) {
       setError(err.message || 'Export generation failed.');
     } finally {
@@ -185,12 +203,53 @@ export default function HRPage() {
     setError(null);
     try {
       const res = await rerunAudit(selectedMonth);
-      setSuccessMsg(`Audit re-evaluated successfully! Processed ${res.employees_evaluated ?? 0} employees across ${res.total_flags ?? 0} findings.`);
+      const emps = res?.employees_evaluated ?? res?.summary?.total_employees ?? 0;
+      const flags = res?.total_flags ?? ((res?.summary?.total_blocking || 0) + (res?.summary?.total_warning || 0));
+      setSuccessMsg(`Audit re-evaluated successfully! Processed ${emps} employees across ${flags} findings.`);
+      const per = await fetchAuditPeriods(true).catch(() => null);
+      if (per?.periods?.length) setAvailableMonths(per.periods);
       await loadData(selectedMonth);
     } catch (err) {
       setError(err.message || 'Failed to re-run audit evaluation.');
     } finally {
       setIsRerunning(false);
+    }
+  }
+
+  async function handleLoadThreeMonthDemo() {
+    setIsLoadingDemo3Mo(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await loadThreeMonthDemo();
+      window.dispatchEvent(new CustomEvent('hr_seed_started'));
+      if (res?.upload_id) {
+        const timer = setInterval(async () => {
+          try {
+            const st = await getUploadStatus(res.upload_id);
+            if (st.status === 'done' || st.status === 'failed') {
+              clearInterval(timer);
+              setIsLoadingDemo3Mo(false);
+              if (st.status === 'done') {
+                setSuccessMsg(`3-month demo (Aug-Oct) loaded: ${(st.accepted_rows || 0).toLocaleString()} rows.`);
+                const per = await fetchAuditPeriods().catch(() => null);
+                if (per?.periods?.length) setAvailableMonths(per.periods);
+                await loadData(selectedMonth);
+              } else {
+                setError(st.error_message || 'Failed to load 3-month demo dataset.');
+              }
+            }
+          } catch (_) {
+            clearInterval(timer);
+            setIsLoadingDemo3Mo(false);
+          }
+        }, 1500);
+      } else {
+        setIsLoadingDemo3Mo(false);
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to load 3-month demo dataset.');
+      setIsLoadingDemo3Mo(false);
     }
   }
 
@@ -261,6 +320,17 @@ export default function HRPage() {
               ))}
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={handleLoadThreeMonthDemo}
+            disabled={isLoadingDemo3Mo || loading}
+            className="px-3 py-1.5 rounded-xl border border-[var(--accent-border-subtle)] bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] hover:opacity-90 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
+            title="Load bundled 3-month Aug-Oct demo dataset"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>{isLoadingDemo3Mo ? 'Loading 3-Mo...' : 'Load 3-month demo (Aug-Oct)'}</span>
+          </button>
 
           <button
             type="button"
@@ -378,22 +448,30 @@ export default function HRPage() {
         />
         <StatsCard
           title="Average Readiness"
-          value={!metrics?.total_employees ? '--' : `${metrics?.average_readiness !== undefined ? metrics.average_readiness : 0}%`}
+          value={
+            !metrics?.total_employees || metrics?.average_readiness === null || metrics?.average_readiness === undefined
+              ? 'n/a'
+              : `${metrics.average_readiness}%`
+          }
           subtitle={
             !metrics?.total_employees
               ? 'Not evaluated yet. Import data to run the audit'
-              : 'Goal: above 95.0%'
+              : `${metrics?.evaluated_employees ?? 0} of ${metrics?.total_employees ?? 0} employees evaluated`
           }
           icon={Clock}
           color="accent"
         />
         <StatsCard
           title="Avg Time to Resolve"
-          value={!metrics?.total_employees ? '--' : `${metrics?.average_resolve_days !== undefined ? metrics.average_resolve_days : 0} Days`}
+          value={
+            metrics?.average_resolve_days === null || metrics?.average_resolve_days === undefined
+              ? 'n/a'
+              : `${metrics.average_resolve_days} Days`
+          }
           subtitle={
-            !metrics?.total_employees
-              ? 'Not evaluated yet. Import data to run the audit'
-              : 'Policy SLA: under 2.5 days'
+            metrics?.average_resolve_days === null || metrics?.average_resolve_days === undefined
+              ? 'No resolved corrections yet (SLA: under 2.5 days)'
+              : 'Computed from resolved corrections (SLA: under 2.5 days)'
           }
           icon={FileText}
           color="blue"
@@ -640,6 +718,24 @@ export default function HRPage() {
                             <Download className="w-3.5 h-3.5" />
                             <span>{exportingId === sub.snapshot_id ? 'Exporting...' : 'Dual Export'}</span>
                           </button>
+                          {exportRuns[sub.snapshot_id]?.export_run_id && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => downloadExportFile(exportRuns[sub.snapshot_id].export_run_id, 'pdf').catch((e) => setError(e.message))}
+                                className="px-2.5 py-1.5 rounded-xl bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-600/25 text-xs font-bold transition-colors"
+                              >
+                                PDF
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => downloadExportFile(exportRuns[sub.snapshot_id].export_run_id, 'json').catch((e) => setError(e.message))}
+                                className="px-2.5 py-1.5 rounded-xl bg-blue-600/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 hover:bg-blue-600/25 text-xs font-bold transition-colors"
+                              >
+                                JSON
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
