@@ -34,6 +34,8 @@ from app.services.purge_service import ensure_baseline_schema_and_accounts, purg
 from app.services.startup_seed_service import (
     run_alembic_migrations,
     start_background_demo_seed,
+    start_post_seed_automation_background,
+    start_escalation_background_tick,
     get_seed_status,
     _update_seed_state,
 )
@@ -63,6 +65,10 @@ async def lifespan(app: FastAPI):
             start_background_demo_seed("hr_audit_demo_oct.csv")
         else:
             _update_seed_state(state="ready", phase="Demo data ready", progress_pct=100.0)
+            if settings.SEED_DEMO_DATA:
+                start_post_seed_automation_background("2026-10")
+
+        start_escalation_background_tick(60)
     yield
 
 

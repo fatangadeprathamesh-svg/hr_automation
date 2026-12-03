@@ -10,23 +10,41 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
   const [menuOpen, setMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [hrAlerts, setHrAlerts] = useState({ alert_count: 0, alerts: [], forecast_message: '' });
+  const [alertsError, setAlertsError] = useState(null);
   const [backendStatus, setBackendStatus] = useState({ checked: false, online: false });
   const [recentError, setRecentError] = useState(null);
   const [isDevMode, setIsDevMode] = useState(false);
 
   const isHrUser = persona?.role === 'hr_admin' || persona?.role === 'hr';
 
+  async function refreshAlerts() {
+    if (!isHrUser) return;
+    setAlertsError(null);
+    try {
+      const res = await fetchHrAlerts('2026-10');
+      if (res) setHrAlerts(res);
+    } catch (err) {
+      setAlertsError(err?.message || 'Failed to load alerts.');
+    }
+  }
+
   useEffect(() => {
     if (!isHrUser) {
       setHrAlerts({ alert_count: 0, alerts: [], forecast_message: '' });
+      setAlertsError(null);
       return;
     }
     let active = true;
     async function loadAlerts() {
       try {
         const res = await fetchHrAlerts('2026-10');
-        if (active && res) setHrAlerts(res);
-      } catch (_) {}
+        if (active && res) {
+          setHrAlerts(res);
+          setAlertsError(null);
+        }
+      } catch (err) {
+        if (active) setAlertsError(err?.message || 'Failed to load alerts.');
+      }
     }
     loadAlerts();
     const timer = setInterval(loadAlerts, 30000);
@@ -38,9 +56,13 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
 
   useEffect(() => {
     let active = true;
-    getAuthMode().then((res) => {
-      if (active) setIsDevMode(Boolean(res?.is_dev));
-    });
+    getAuthMode()
+      .then((res) => {
+        if (active) setIsDevMode(Boolean(res?.is_dev));
+      })
+      .catch((err) => {
+        if (active) setRecentError({ message: err?.message || 'Failed to query environment mode.' });
+      });
     return () => { active = false; };
   }, []);
 
@@ -117,14 +139,16 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
         <h1 className="text-lg font-bold text-slate-800 dark:text-white tracking-tight">
           {title}
         </h1>
-        <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-300/40 dark:border-slate-700/60">
-          Demo environment - synthetic data
-        </span>
         {isDevMode && (
-          <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
-            <ShieldAlert className="w-3 h-3" />
-            DEV mode active
-          </span>
+          <>
+            <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+              Demo sandbox - synthetic data - resets on restart
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-bg-subtle)] text-[var(--accent-text)] border border-[var(--accent-border-subtle)]">
+              <ShieldAlert className="w-3 h-3" />
+              DEV mode active
+            </span>
+          </>
         )}
 
         {/* Backend Online/Offline & Request Error Status Indicator */}
@@ -198,7 +222,18 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
                     </span>
                   </div>
                   <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                    {(hrAlerts.alerts || []).length === 0 ? (
+                    {alertsError ? (
+                      <div className="px-4 py-3 text-xs text-rose-600 dark:text-rose-300 space-y-2">
+                        <div>{alertsError}</div>
+                        <button
+                          type="button"
+                          onClick={refreshAlerts}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : (hrAlerts.alerts || []).length === 0 ? (
                       <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400 text-center">
                         No alerts detected.
                       </div>

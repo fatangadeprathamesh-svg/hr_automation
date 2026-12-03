@@ -59,6 +59,7 @@ def _serialize_run(db: Session, run: CloseRun) -> Dict[str, Any]:
         "period": run.period,
         "status": run.status,
         "triggered_by": run.triggered_by,
+        "run_label": (run.config or {}).get("run_label"),
         "current_step_index": run.current_step_index,
         "current_step_name": run.current_step_name,
         "config": run.config or {},
@@ -156,10 +157,6 @@ def get_close_run_status(
     run = db.query(CloseRun).filter(CloseRun.close_run_id == close_run_id).first()
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Close run not found.")
-    # Auto-advance due SLA timers on completed runs so live UI polls reflect 1m demo escalations promptly
-    if run.status == "completed":
-        CloseRunService.advance_escalation_for_period(db, run.period, run.organization_id)
-        db.refresh(run)
     return _serialize_run(db, run)
 
 
@@ -307,7 +304,6 @@ def get_decisions_needed_queue(
     db: Session = Depends(get_db),
 ):
     _require_hr_or_service(actor)
-    CloseRunService.advance_escalation_for_period(db, period, actor.organization_id)
     queue = CloseRunService.get_decisions_needed_queue(db=db, period=period)
     return {"period": period, "count": len(queue), "items": queue}
 
@@ -357,7 +353,6 @@ def get_hr_alerts(
     db: Session = Depends(get_db),
 ):
     _require_hr_or_service(actor)
-    CloseRunService.advance_escalation_for_period(db, period, actor.organization_id)
     return CloseRunService.compute_alerts(
         db=db,
         period=period,

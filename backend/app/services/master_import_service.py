@@ -909,8 +909,8 @@ class MasterImportService:
                                 batch_attendance_meta.append(row_meta)
 
                             elif rec_type == "timesheet" and e_id:
-                                st_raw = parsed["status"] or "Approved"
-                                appr_state = "pending" if st_raw.lower() in ("unapproved", "pending") else "approved"
+                                st_raw = (parsed["status"] or "Approved").strip()
+                                appr_state = "pending" if st_raw.lower() in ("unapproved", "pending", "pending_review") else "approved"
                                 batch_timesheets.append({
                                     "id": f"TS_{rec_id}",
                                     "organization_id": actor_org,
@@ -950,7 +950,7 @@ class MasterImportService:
                                     "start_date": parsed["start_date"],
                                     "end_date": parsed["end_date"],
                                     "days_taken": parsed["days"] or 1.0,
-                                    "approval_state": parsed["status"] or "Approved",
+                                    "approval_state": (parsed["status"] or "approved").strip().lower(),
                                     "upload_id": upload_id,
                                 })
                                 batch_leaves_meta.append(row_meta)

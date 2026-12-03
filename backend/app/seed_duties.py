@@ -72,12 +72,20 @@ def seed_ic_member(db: Session):
 
 
 def seed_all_duties(db: Session):
-    """Seeds complete, realistic dataset across all 10 HR Duties for the 30 employees."""
+    """Seeds complete, realistic dataset across all 10 HR Duties using canonical active employee IDs."""
     seed_ic_member(db)
-    employees = db.query(Employee).all()
+    employees = db.query(Employee).order_by(Employee.employee_id.asc()).all()
     if not employees:
         logger.warning("No employees found. Seed employees first.")
         return
+
+    emp_ids = {e.employee_id for e in employees}
+    primary_emp = "EMP0001" if "EMP0001" in emp_ids else ("EMP001" if "EMP001" in emp_ids else employees[0].employee_id)
+    primary_mgr = "EMP0002" if "EMP0002" in emp_ids else ("MGR001" if "MGR001" in emp_ids else employees[0].employee_id)
+    primary_hr = "EMP0003" if "EMP0003" in emp_ids else ("HR001" if "HR001" in emp_ids else employees[0].employee_id)
+    peer_ids = [e.employee_id for e in employees[:4]]
+    peer_a = peer_ids[1] if len(peer_ids) > 1 else primary_emp
+    peer_b = peer_ids[2] if len(peer_ids) > 2 else primary_mgr
 
     # -----------------------------------------------------------------------
     # Duty 1: Payroll & Statutory
@@ -204,7 +212,7 @@ def seed_all_duties(db: Session):
     if db.query(GrievanceCase).count() == 0:
         c1 = GrievanceCase(
             case_number="GRV-2026-012",
-            employee_id="EMP001",
+            employee_id=primary_emp,
             category="misconduct",
             title="Unauthorized absence and timesheet record mismatch",
             description="Repeated discrepancy between access badge swipe logs and manual timesheet claims in October cycle.",
@@ -217,7 +225,7 @@ def seed_all_duties(db: Session):
         n1 = DisciplinaryNotice(
             case_id=c1.id,
             notice_type="show_cause",
-            recipient_id="EMP001",
+            recipient_id=primary_emp,
             draft_text="FORMAL SHOW CAUSE NOTICE: You are requested to clarify punch discrepancies noted between 2026-10-12 and 2026-10-16 within 48 hours.",
             status="draft",
         )
@@ -227,9 +235,9 @@ def seed_all_duties(db: Session):
         DutyEngineService.create_task(
             db=db,
             duty_key="discipline_grievance",
-            title=f"Authorize Show Cause Notice: {c1.case_number} (EMP001)",
+            title=f"Authorize Show Cause Notice: {c1.case_number} ({primary_emp})",
             category="Employee Relations",
-            employee_id="EMP001",
+            employee_id=primary_emp,
             payload={"case_id": c1.id, "case_number": c1.case_number, "draft_text": n1.draft_text},
             prepared_by="bot:grievance",
             status_val="awaiting_approval",
@@ -349,12 +357,13 @@ def seed_all_duties(db: Session):
             db.add_all([b1, b2, b3])
         db.commit()
 
+    if db.query(DutyTask).filter(DutyTask.duty_key == "attendance_leave").count() == 0:
         # Seed 1 Auto-Approved Leave task with evidence
-        DutyTask(
+        auto_leave_task = DutyTask(
             duty_key="attendance_leave",
-            title=f"Leave Request (Casual): Alice Employee (1.0d)",
+            title="Leave Request (Casual): Alice Employee (1.0d)",
             category="Time & Attendance",
-            employee_id="EMP001",
+            employee_id=primary_emp,
             payload={
                 "leave_type": "casual",
                 "days_requested": 1.0,
@@ -376,14 +385,16 @@ def seed_all_duties(db: Session):
             due_date=date.today(),
             version=2,
         )
+        db.add(auto_leave_task)
+        db.commit()
 
         # Seed 1 Leave Exception awaiting human manager review (3 days > 2 day policy limit)
         DutyEngineService.create_task(
             db=db,
             duty_key="attendance_leave",
-            title=f"Leave Exception (Casual): Bob Manager (3.0d)",
+            title="Leave Exception (Casual): Bob Manager (3.0d)",
             category="Time & Attendance",
-            employee_id="MGR001",
+            employee_id=primary_mgr,
             payload={
                 "leave_type": "casual",
                 "days_requested": 3.0,
@@ -463,7 +474,7 @@ Sick leave accrues at 10 days per calendar year. Medical certification is requir
 Every department must maintain at least 70% operational presence during normal business cycles.""",
             is_published=True,
             published_at=datetime.now(timezone.utc) - timedelta(days=60),
-            approved_by="HR001",
+            approved_by=primary_hr,
         )
         p2 = PolicyLibraryItem(
             title="Code of Conduct & Business Ethics",
@@ -474,7 +485,7 @@ Every department must maintain at least 70% operational presence during normal b
 All employees are required to adhere to zero-tolerance policies regarding bribery, workplace harassment, and data leaks. Conflicts of interest must be disclosed annually.""",
             is_published=True,
             published_at=datetime.now(timezone.utc) - timedelta(days=90),
-            approved_by="HR001",
+            approved_by=primary_hr,
         )
         p3 = PolicyLibraryItem(
             title="Proposed Remote Work & Equipment Reimbursement Policy",
@@ -517,14 +528,14 @@ High-speed internet stipend up to INR 1,500/month upon submission of validated I
             rev = PerformanceReview(
                 cycle_id=cycle.id,
                 employee_id=emp.employee_id,
-                manager_id=emp.manager_id or "MGR001",
+                manager_id=emp.manager_id or primary_mgr,
                 self_goals_json=[
                     {"goal": "Deliver compliance ledger automation", "weight": 40, "self_rating": 4.5},
                     {"goal": "Reduce month-end audit exception rate", "weight": 60, "self_rating": 4.0},
                 ],
                 peer_feedback_json=[
-                    {"peer": "EMP002", "rating": 4.0, "comment": "Great teamwork and prompt support."},
-                    {"peer": "EMP003", "rating": 4.5, "comment": "Excellent technical execution."},
+                    {"peer": peer_a, "rating": 4.0, "comment": "Great teamwork and prompt support."},
+                    {"peer": peer_b, "rating": 4.5, "comment": "Excellent technical execution."},
                 ],
                 deterministic_summary={
                     "average_peer_rating": 4.25,

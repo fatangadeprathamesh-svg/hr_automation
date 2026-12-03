@@ -1,10 +1,25 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Cookie, ShieldCheck, Heart } from 'lucide-react';
+import { Cookie } from 'lucide-react';
 import { SITE_CONFIG } from '../../siteConfig';
 import { openCookiePreferences } from '../../utils/cookieConsent';
+import { getAuthMode } from '../../api';
 
 export default function Footer({ className = '' }) {
+  const [isDevMode, setIsDevMode] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getAuthMode()
+      .then((res) => {
+        if (active) setIsDevMode(Boolean(res?.is_dev));
+      })
+      .catch(() => {
+        if (active) setIsDevMode(false);
+      });
+    return () => { active = false; };
+  }, []);
+
   return (
     <footer
       className={`mt-12 pt-6 pb-6 border-t border-slate-200/70 dark:border-slate-800/70 text-xs text-slate-500 dark:text-slate-400 w-full transition-colors ${className}`}
@@ -17,9 +32,15 @@ export default function Footer({ className = '' }) {
           <p className="font-medium text-slate-700 dark:text-slate-300">
             &copy; {SITE_CONFIG.year} {SITE_CONFIG.ownerName}. All rights reserved.
           </p>
-          <p className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-2">
-            <span>Demo environment - synthetic data</span>
-            <span aria-hidden="true">&bull;</span>
+          <p className="text-[11px] text-slate-400 dark:text-slate-500 flex flex-wrap items-center gap-2">
+            {isDevMode && (
+              <>
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-medium">
+                  Demo sandbox - synthetic data - resets on restart
+                </span>
+                <span aria-hidden="true">&bull;</span>
+              </>
+            )}
             <span>{SITE_CONFIG.hackathonNote}</span>
           </p>
         </div>

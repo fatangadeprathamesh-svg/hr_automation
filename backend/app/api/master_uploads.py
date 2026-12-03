@@ -320,7 +320,7 @@ def get_master_records(
     if employee_id and isinstance(employee_id, str):
         query = query.filter(MasterHRRecord.employee_id == employee_id.strip())
     if status and isinstance(status, str):
-        query = query.filter(MasterHRRecord.status == status.strip())
+        query = query.filter(func.lower(func.trim(MasterHRRecord.status)) == status.strip().lower())
     if start_date and isinstance(start_date, str):
         try:
             d_val = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()

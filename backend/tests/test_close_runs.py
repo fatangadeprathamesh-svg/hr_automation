@@ -479,3 +479,100 @@ def test_escalation_timers_and_hr_decisions(client, db_session):
     db_session.expire_all()
     emp_run = db_session.query(AuditRun).filter(AuditRun.employee_id == "EMP001", AuditRun.period == period).first()
     assert emp_run.blocking_count == 0
+
+
+def test_get_endpoints_perform_zero_db_writes(client, db_session):
+    """Verify GET /api/alerts, /decisions, and /close-runs/{id} perform only SELECT queries (no INSERT/UPDATE/DELETE)."""
+    from sqlalchemy import event
+
+    period = "2026-08"
+    d1 = date(2026, 8, 10)
+    db_session.add(
+        Timesheet(
+            id=f"TS_RO_{period}",
+            organization_id="ORG_DEMO_01",
+            source_system="timesheet",
+            source_record_id=f"TS_RO_{period}",
+            import_id=f"IMP_{period}",
+            employee_id="EMP001",
+            work_date=d1,
+            regular_hours=Decimal("8.00"),
+            overtime_hours=Decimal("0.00"),
+            hours_total=Decimal("8.00"),
+            status="Unapproved",
+            approval_state="pending",
+            record_version=1,
+        )
+    )
+    db_session.commit()
+
+    hdrs = _hr_headers()
+    r = client.post(
+        "/api/close-runs",
+        headers=hdrs,
+        json={"period": period, "demo_timers": True, "run_sync": True},
+    )
+    assert r.status_code == 201
+    run_id = r.json()["close_run_id"]
+
+    writes = []
+
+    def _track_writes(conn, cursor, statement, parameters, context, executemany):
+        stmt = statement.lstrip().upper()
+        if stmt.startswith(("INSERT", "UPDATE", "DELETE", "REPLACE")):
+            writes.append(statement[:120])
+
+    bind = db_session.get_bind()
+    event.listen(bind, "before_cursor_execute", _track_writes)
+    try:
+        assert client.get(f"/api/close-runs/{run_id}", headers=hdrs).status_code == 200
+        assert client.get(f"/api/close-runs/period/{period}/decisions", headers=hdrs).status_code == 200
+        assert client.get(f"/api/alerts?period={period}", headers=hdrs).status_code == 200
+    finally:
+        event.remove(bind, "before_cursor_execute", _track_writes)
+
+    assert writes == [], f"Read endpoints triggered unexpected DB writes: {writes}"
+
+
+def test_post_seed_automation_idempotent_and_logged(monkeypatch, db_session):
+    """Verify run_post_seed_automation_sync runs 1 idempotent 'Initial automated close' + duty bots on seeded DB."""
+    from app.models.duties import DutyTask
+    from app.models.hr import AuditEvent
+    from app.models.master_hr import MasterUpload
+    from app.services import startup_seed_service
+
+    # Point SessionLocal inside startup_seed_service to test db_session bind
+    from tests.conftest import TestingSessionLocal
+
+    bind = db_session.get_bind()
+    db_session.add(
+        MasterUpload(
+            id="UP_AUTO_CLOSE",
+            filename="demo.csv",
+            sha256="abc123",
+            uploaded_by="service:startup_seed",
+            status="done",
+            total_rows=10,
+            accepted_rows=10,
+            rejected_rows=0,
+        )
+    )
+    db_session.commit()
+
+    monkeypatch.setattr(startup_seed_service, "SessionLocal", lambda: TestingSessionLocal(bind=bind))
+    res1 = startup_seed_service.run_post_seed_automation_sync("2026-10")
+    assert res1["duties_seeded"] is True
+    assert res1["close_run_id"] is not None
+    assert res1["skipped_close"] is False
+
+    # Re-running must be idempotent
+    res2 = startup_seed_service.run_post_seed_automation_sync("2026-10")
+    assert res2["close_run_id"] == res1["close_run_id"]
+    assert res2["skipped_close"] is True
+
+    db_session.expire_all()
+    assert db_session.query(DutyTask).count() >= 5
+    ev = db_session.query(AuditEvent).filter(AuditEvent.action_type == "INITIAL_AUTOMATED_CLOSE").first()
+    assert ev is not None
+    assert ev.actor_id == "system"
+    assert (ev.payload_diff or {}).get("label") == "Initial automated close"

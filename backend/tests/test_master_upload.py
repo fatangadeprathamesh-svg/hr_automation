@@ -7,7 +7,7 @@ from datetime import datetime, date
 import pytest
 from sqlalchemy.orm import Session
 
-from app.database import SessionLocal
+from app.database import Base, SessionLocal, engine
 from app.models.master_hr import MasterUpload, MasterHRRecord
 from app.models.hr import AuditEvent
 from app.services.master_import_service import MasterImportService, COLUMNS
@@ -124,6 +124,7 @@ def test_sample_csv_upload_and_pipeline(tmp_path):
     executes background processing, asserts accepted/rejected counts,
     and tests API retrieval, filtering, pagination, and stats.
     """
+    Base.metadata.create_all(bind=engine)
     csv_file = tmp_path / "sample_master_hr.csv"
     upload_id = "test-upload-uuid-001"
     actor_id = "HR001"
@@ -360,3 +361,44 @@ def test_sample_csv_upload_and_pipeline(tmp_path):
 
     finally:
         db.close()
+
+
+def test_stats_unapproved_timesheets_case_insensitive_and_matches_audit(db_session):
+    """Verify GET /api/stats normalizes status strings (trimmed, case-insensitive) and matches PENDING_APPROVAL flags."""
+    from app.models.hr import Timesheet, PolicyVersion
+    from app.rules.engine import AuditEngine
+    from app.models.hr import AuditFlag, AuditRun
+
+    db_session.add(
+        PolicyVersion(
+            policy_version="POLICY-2026.1",
+            effective_from=date(2026, 1, 1),
+            rule_configurations={},
+            is_active=True,
+        )
+    )
+    master_rows = [
+        MasterHRRecord(record_id="TS-NORM-1", upload_id="U-NORM", record_type="timesheet", employee_id="EMP001", event_date=date(2026, 10, 1), hours_total=8.0, status="  approved "),
+        MasterHRRecord(record_id="TS-NORM-2", upload_id="U-NORM", record_type="timesheet", employee_id="EMP001", event_date=date(2026, 10, 2), hours_total=8.0, status="APPROVED"),
+        MasterHRRecord(record_id="TS-NORM-3", upload_id="U-NORM", record_type="timesheet", employee_id="EMP001", event_date=date(2026, 10, 3), hours_total=8.0, status=" unapproved "),
+        MasterHRRecord(record_id="TS-NORM-4", upload_id="U-NORM", record_type="timesheet", employee_id="EMP001", event_date=date(2026, 10, 4), hours_total=8.0, status="Pending"),
+    ]
+    ts_rows = [
+        Timesheet(id="TSN1", organization_id="ORG_DEMO_01", source_system="master_csv", source_record_id="TS-NORM-1", import_id="IMP_NORM", employee_id="EMP001", work_date=date(2026, 10, 1), regular_hours=8.0, hours_total=8.0, status="  approved ", approval_state="approved"),
+        Timesheet(id="TSN2", organization_id="ORG_DEMO_01", source_system="master_csv", source_record_id="TS-NORM-2", import_id="IMP_NORM", employee_id="EMP001", work_date=date(2026, 10, 2), regular_hours=8.0, hours_total=8.0, status="APPROVED", approval_state="approved"),
+        Timesheet(id="TSN3", organization_id="ORG_DEMO_01", source_system="master_csv", source_record_id="TS-NORM-3", import_id="IMP_NORM", employee_id="EMP001", work_date=date(2026, 10, 3), regular_hours=8.0, hours_total=8.0, status=" unapproved ", approval_state="pending"),
+        Timesheet(id="TSN4", organization_id="ORG_DEMO_01", source_system="master_csv", source_record_id="TS-NORM-4", import_id="IMP_NORM", employee_id="EMP001", work_date=date(2026, 10, 4), regular_hours=8.0, hours_total=8.0, status="Pending", approval_state="pending"),
+    ]
+    db_session.add_all(master_rows + ts_rows)
+    db_session.commit()
+
+    actor = ActorIdentity(actor_id="HR001", role="hr_admin", organization_id="ORG_DEMO_01")
+    stats = get_master_stats(actor=actor, db=db_session)
+    assert stats["totals"]["unapproved_timesheets"] == 2
+
+    res = AuditEngine().run_audit(db_session, employee_id="EMP001", period="2026-10", commit=True)
+    pending_ts_flags = [
+        f for f in res["flags"]
+        if f["rule_id"] == "PENDING_APPROVAL" and f["status"] == "fail" and (f.get("evidence") or {}).get("type") == "timesheet"
+    ]
+    assert len(pending_ts_flags) == stats["totals"]["unapproved_timesheets"] == 2

@@ -117,6 +117,44 @@ def test_leave_conflict_half_day_tolerance():
     assert res_excess[0].severity == RuleSeverity.WARNING
 
 
+def test_leave_conflict_deduplicates_attendance_and_timesheet_on_same_day():
+    """When both attendance and timesheet conflict on the same approved leave day, emit ONE finding."""
+    rule = LeaveConflictRule()
+    lv = Leave(
+        source_record_id="LV-DEDUP-1",
+        start_date=date(2026, 10, 23),
+        end_date=date(2026, 10, 23),
+        leave_type="Casual Leave",
+        days_taken=1.0,
+        approval_state="approved",
+    )
+    att = Attendance(
+        source_record_id="ATT-DEDUP-1",
+        work_date=date(2026, 10, 23),
+        status="late",
+        clock_in=datetime(2026, 10, 23, 9, 30, tzinfo=timezone.utc),
+        clock_out=datetime(2026, 10, 23, 17, 30, tzinfo=timezone.utc),
+        hours_total=8.0,
+    )
+    ts = Timesheet(
+        source_record_id="TIM-DEDUP-1",
+        work_date=date(2026, 10, 23),
+        regular_hours=8.0,
+        overtime_hours=0.0,
+    )
+    results = rule.evaluate(
+        context={"leave": [lv], "attendance": [att], "timesheets": [ts]},
+        policy_config={},
+        policy_version="POLICY-2026.1",
+    )
+    assert len(results) == 1
+    assert results[0].status == RuleOutcome.FAIL
+    assert results[0].severity == RuleSeverity.BLOCKING
+    assert results[0].evidence["record_id"] == "ATT-DEDUP-1"
+    assert results[0].evidence["timesheet_record_id"] == "TIM-DEDUP-1"
+    assert results[0].evidence["conflict_date"] == "2026-10-23"
+
+
 def test_leave_conflict_data_health_unknown():
     """Corrupted leave dates or negative days_taken return UNKNOWN data health issue."""
     rule = LeaveConflictRule()
@@ -194,8 +232,10 @@ def test_duplicate_claim_identical_receipt_fail_blocking():
         policy_version="POLICY-2026.1",
     )
     assert len(results) == 2
-    assert all(r.status == RuleOutcome.FAIL for r in results)
-    assert all(r.severity == RuleSeverity.BLOCKING for r in results)
+    # Original claim passes; only the subsequent duplicate claim fails
+    assert results[0].status == RuleOutcome.PASS
+    assert results[1].status == RuleOutcome.FAIL
+    assert results[1].severity == RuleSeverity.BLOCKING
 
 
 def test_duplicate_claim_same_date_amount_merchant_fail():
@@ -223,8 +263,10 @@ def test_duplicate_claim_same_date_amount_merchant_fail():
         policy_version="POLICY-2026.1",
     )
     assert len(results) == 2
-    assert all(r.status == RuleOutcome.FAIL for r in results)
-    assert all(r.severity == RuleSeverity.BLOCKING for r in results)
+    # Original claim passes; only the subsequent duplicate claim fails
+    assert results[0].status == RuleOutcome.PASS
+    assert results[1].status == RuleOutcome.FAIL
+    assert results[1].severity == RuleSeverity.BLOCKING
 
 
 def test_duplicate_claim_data_health_unknown():

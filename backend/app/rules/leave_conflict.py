@@ -50,6 +50,8 @@ class LeaveConflictRule(BaseRule):
             if hasattr(ts, "work_date") and ts.work_date:
                 timesheets_by_date[ts.work_date] = ts
 
+        seen_conflict_dates = set()
+
         for lv in leaves:
             leave_id = getattr(lv, "source_record_id", None) or getattr(lv, "id", "UNKNOWN")
             approval = (getattr(lv, "approval_state", "") or "").strip().lower()
@@ -86,83 +88,89 @@ class LeaveConflictRule(BaseRule):
             if approval != "approved":
                 continue
 
+            tol_hours = float((policy_config.get("leave_conflict") or {}).get("half_day_tolerance_hours", 4.5))
             cur = start_d
             conflict_found = False
             while cur <= end_d:
-                # 1. Check Attendance
+                if cur in seen_conflict_dates:
+                    cur += timedelta(days=1)
+                    continue
+
+                # 1. Evaluate Attendance side for this day
                 att = attendance_by_date.get(cur)
+                att_conflict = False
+                att_rec_id = None
+                att_status = ""
                 if att:
                     att_status = (getattr(att, "status", "") or "").strip().lower()
                     att_hours = float(getattr(att, "hours_total", 0.0) or 0.0)
                     has_punch = att.clock_in is not None
-
                     if att_status in ("present", "late") or att_hours > 0 or has_punch:
-                        conflict_found = True
+                        att_conflict = True
                         att_rec_id = getattr(att, "source_record_id", None) or getattr(att, "id", None)
-                        results.append(
-                            RuleResult(
-                                rule_id=self.rule_id,
-                                rule_version=self.rule_version,
-                                status=RuleOutcome.FAIL,
-                                severity=RuleSeverity.BLOCKING,
-                                evidence={
-                                    "record_id": att_rec_id or leave_id,
-                                    "leave_record_id": leave_id,
-                                    "attendance_record_id": att_rec_id,
-                                    "conflict_date": str(cur),
-                                    "attendance_status": att_status or "Present",
-                                    "leave_type": getattr(lv, "leave_type", "leave"),
-                                },
-                                policy_version=policy_version,
-                                suggested_action=f"Approved leave on {cur} conflicts with attendance ({att_status or 'Present'}).",
-                            )
-                        )
 
-                # 2. Check Timesheets
+                # 2. Evaluate Timesheet side for this day
                 ts = timesheets_by_date.get(cur)
+                ts_conflict = False
+                ts_is_half_day_warning = False
+                ts_hours = 0.0
+                ts_rec_id = None
                 if ts:
-                    ts_hours = float(getattr(ts, "regular_hours", 0.0) or 0.0) + float(getattr(ts, "overtime_hours", 0.0) or 0.0)
-                    if days_taken <= 0.5 and ts_hours > 4.5:
-                        conflict_found = True
-                        results.append(
-                            RuleResult(
-                                rule_id=self.rule_id,
-                                rule_version=self.rule_version,
-                                status=RuleOutcome.FAIL,
-                                severity=RuleSeverity.WARNING,
-                                evidence={
-                                    "record_id": leave_id,
-                                    "leave_record_id": leave_id,
-                                    "timesheet_record_id": getattr(ts, "source_record_id", ts.id),
-                                    "conflict_date": str(cur),
-                                    "timesheet_hours": ts_hours,
-                                    "leave_days": days_taken,
-                                    "message": f"Half-day leave with {ts_hours}h exceeds 4.5h threshold.",
-                                },
-                                policy_version=policy_version,
-                                suggested_action="Half-day leave cannot exceed 4.5h logged work.",
-                            )
-                        )
+                    reg_ot = float(getattr(ts, "regular_hours", 0.0) or 0.0) + float(getattr(ts, "overtime_hours", 0.0) or 0.0)
+                    ts_hours = reg_ot if reg_ot > 0 else float(getattr(ts, "hours_total", 0.0) or 0.0)
+                    ts_rec_id = getattr(ts, "source_record_id", None) or getattr(ts, "id", None)
+                    if days_taken <= 0.5 and ts_hours > tol_hours:
+                        ts_conflict = True
+                        ts_is_half_day_warning = True
                     elif days_taken > 0.5 and ts_hours > 0:
-                        conflict_found = True
-                        results.append(
-                            RuleResult(
-                                rule_id=self.rule_id,
-                                rule_version=self.rule_version,
-                                status=RuleOutcome.FAIL,
-                                severity=RuleSeverity.BLOCKING,
-                                evidence={
-                                    "record_id": leave_id,
-                                    "leave_record_id": leave_id,
-                                    "timesheet_record_id": getattr(ts, "source_record_id", ts.id),
-                                    "conflict_date": str(cur),
-                                    "timesheet_hours": ts_hours,
-                                    "leave_days": days_taken,
-                                },
-                                policy_version=policy_version,
-                                suggested_action=f"Full-day leave on {cur} conflicts with logged timesheet hours.",
-                            )
+                        ts_conflict = True
+
+                # Produce ONE deduplicated finding per employee-day
+                if att_conflict or ts_conflict:
+                    conflict_found = True
+                    seen_conflict_dates.add(cur)
+
+                    severity = (
+                        RuleSeverity.WARNING
+                        if (ts_is_half_day_warning and not att_conflict)
+                        else RuleSeverity.BLOCKING
+                    )
+                    primary_rec_id = att_rec_id if att_conflict else leave_id
+                    ev = {
+                        "record_id": primary_rec_id,
+                        "leave_record_id": leave_id,
+                        "conflict_date": str(cur),
+                        "leave_type": getattr(lv, "leave_type", "leave"),
+                        "leave_days": days_taken,
+                    }
+                    if att_conflict:
+                        ev["attendance_record_id"] = att_rec_id
+                        ev["attendance_status"] = att_status or "Present"
+                    if ts_conflict:
+                        ev["timesheet_record_id"] = ts_rec_id
+                        ev["timesheet_hours"] = ts_hours
+
+                    if att_conflict and ts_conflict:
+                        action = f"Approved leave on {cur} conflicts with both attendance ({att_status or 'Present'}) and logged timesheet ({ts_hours}h)."
+                    elif att_conflict:
+                        action = f"Approved leave on {cur} conflicts with attendance ({att_status or 'Present'})."
+                    elif ts_is_half_day_warning:
+                        ev["message"] = f"Half-day leave with {ts_hours}h exceeds {tol_hours}h threshold."
+                        action = f"Half-day leave cannot exceed {tol_hours}h logged work."
+                    else:
+                        action = f"Full-day leave on {cur} conflicts with logged timesheet hours."
+
+                    results.append(
+                        RuleResult(
+                            rule_id=self.rule_id,
+                            rule_version=self.rule_version,
+                            status=RuleOutcome.FAIL,
+                            severity=severity,
+                            evidence=ev,
+                            policy_version=policy_version,
+                            suggested_action=action,
                         )
+                    )
 
                 cur += timedelta(days=1)
 

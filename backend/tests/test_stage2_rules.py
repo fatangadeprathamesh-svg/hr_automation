@@ -142,7 +142,7 @@ def test_hours_mismatch_exception_fail():
 
 
 def test_hours_mismatch_incomplete_punch_returns_unknown():
-    """Incomplete punch prevents hour comparison -> returns UNKNOWN data health."""
+    """Missing punch is audited by MISSING_PUNCH; HOURS_MISMATCH marks it Not evaluable without flagging data health."""
     rule = HoursMismatchRule()
     att = Attendance(
         source_record_id="ATT_01",
@@ -162,7 +162,8 @@ def test_hours_mismatch_incomplete_punch_returns_unknown():
     )
     assert len(results) == 1
     assert results[0].status == RuleOutcome.UNKNOWN
-    assert results[0].is_data_health_issue is True
+    assert results[0].is_data_health_issue is False
+    assert results[0].evidence["message"] == "Not evaluable: missing punch"
 
 
 def test_missing_receipt_normal_pass():

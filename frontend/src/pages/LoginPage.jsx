@@ -40,14 +40,22 @@ export default function LoginPage() {
 
   useEffect(() => {
     let active = true;
-    getAuthMode().then((res) => {
-      if (active) setIsDevMode(Boolean(res?.is_dev));
-    });
-    checkBackendHealth().then((res) => {
-      if (active && typeof res?.rules_count === 'number' && res.rules_count > 0) {
-        setRulesCount(res.rules_count);
-      }
-    }).catch(() => {});
+    getAuthMode()
+      .then((res) => {
+        if (active) setIsDevMode(Boolean(res?.is_dev));
+      })
+      .catch((err) => {
+        if (active) setError(err?.message || 'Unable to verify server auth mode.');
+      });
+    checkBackendHealth()
+      .then((res) => {
+        if (active && typeof res?.rules_count === 'number' && res.rules_count > 0) {
+          setRulesCount(res.rules_count);
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err?.message || 'Unable to reach backend health endpoint.');
+      });
     return () => { active = false; };
   }, []);
 
@@ -359,7 +367,7 @@ export default function LoginPage() {
               </div>
 
               {/* Error Banner */}
-              <ErrorBanner message={error} onDismiss={() => setError(null)} />
+              <ErrorBanner message={error} onDismiss={() => setError(null)} onRetry={() => window.location.reload()} />
 
               {/* Form Component */}
               <form onSubmit={handleSubmit} className="space-y-4">

@@ -288,12 +288,22 @@ def start_background_demo_seed(
                 elapsed = round(time.time() - started, 2)
                 if up and up.status == "done":
                     _update_seed_state(
+                        state="seeding",
+                        phase="Running initial automated close & duty bots...",
+                        processed_rows=up.total_rows or 0,
+                        total_rows=up.total_rows or 0,
+                        progress_pct=94.0,
+                        duration_seconds=elapsed,
+                        error=None,
+                    )
+                    run_post_seed_automation_sync("2026-10")
+                    _update_seed_state(
                         state="ready",
-                        phase="Demo data ready",
+                        phase="Demo data & initial close ready",
                         processed_rows=up.total_rows or 0,
                         total_rows=up.total_rows or 0,
                         progress_pct=100.0,
-                        duration_seconds=elapsed,
+                        duration_seconds=round(time.time() - started, 2),
                         error=None,
                     )
                 else:
@@ -317,6 +327,184 @@ def start_background_demo_seed(
 
     threading.Thread(target=_worker, name=f"demo-seed-{filename}", daemon=True).start()
     return upload_id
+
+
+_escalation_tick_started = False
+_escalation_tick_lock = threading.Lock()
+
+
+def run_post_seed_automation_sync(period: str = "2026-10") -> Dict[str, Any]:
+    """
+    Idempotently seeds HR Duties tasks (via seed_all_duties + automated duty bots)
+    and executes the initial automated Close Run for `period` if none exists yet.
+    Safe to call from background threads; never raises to callers.
+    """
+    from app.config import settings
+    from app.models.close_run import CloseRun
+    from app.models.duties import ComplianceDeadline, DutyTask, POSHAwarenessSession, POSHRecord, PayrollRun
+    from app.seed_duties import seed_all_duties
+    from app.services.close_run_service import CloseRunService, _append_idempotent_ledger_event
+    from app.services.duty_engine import DutyEngineService, PayrollEngine
+    from sqlalchemy import func
+
+    result: Dict[str, Any] = {"duties_seeded": False, "close_run_id": None, "skipped_close": False}
+    db = SessionLocal()
+    try:
+        emp_count = db.query(Employee).count()
+        if emp_count == 0:
+            return result
+
+        # 1. Seed duties & run deterministic duty bots idempotently
+        try:
+            seed_all_duties(db)
+            if not db.query(PayrollRun).filter(PayrollRun.period == period).first():
+                PayrollEngine.calculate_monthly_payroll(db, period=period)
+
+            for dl in db.query(ComplianceDeadline).filter(ComplianceDeadline.period == period).all():
+                title = f"Statutory Return Sign-off: {dl.title} ({dl.period})"
+                if not db.query(DutyTask).filter(DutyTask.duty_key == "labour_compliance", DutyTask.title == title).first():
+                    DutyEngineService.create_task(
+                        db=db,
+                        duty_key="labour_compliance",
+                        title=title,
+                        category="Statutory & Legal",
+                        payload={"authority": dl.authority, "due_date": dl.due_date.isoformat(), "description": dl.description},
+                        prepared_by="bot:compliance",
+                        due_date=dl.due_date,
+                        status_val="awaiting_approval",
+                    )
+
+            posh_title = "POSH Annual Statutory Return (Aggregate Summary)"
+            if not db.query(DutyTask).filter(DutyTask.duty_key == "posh", DutyTask.title == posh_title).first():
+                total_received = db.query(POSHRecord).count()
+                total_disposed = db.query(POSHRecord).filter(POSHRecord.status.in_(["resolved", "dismissed"])).count()
+                awareness_count = db.query(POSHAwarenessSession).count()
+                attendees = db.query(func.coalesce(func.sum(POSHAwarenessSession.attendees_count), 0)).scalar() or 0
+                DutyEngineService.create_task(
+                    db=db,
+                    duty_key="posh",
+                    title=posh_title,
+                    category="Workplace Safety & Ethics",
+                    payload={
+                        "annual_period": "2026",
+                        "complaints_received": total_received,
+                        "complaints_disposed": total_disposed,
+                        "complaints_pending": total_received - total_disposed,
+                        "awareness_workshops_held": awareness_count,
+                        "employees_sensitized": attendees,
+                    },
+                    prepared_by="bot:posh_aggregator",
+                    status_val="awaiting_approval",
+                )
+            result["duties_seeded"] = True
+        except Exception as duty_exc:
+            logger.warning("Post-seed duty bot setup encountered non-fatal error: %s", duty_exc)
+            db.rollback()
+
+        # 2. Auto-run the first Close Run for `period` if none exists yet (idempotent, actor: system)
+        org_id = settings.ORGANIZATION_ID
+        existing_close = (
+            db.query(CloseRun)
+            .filter(CloseRun.organization_id == org_id, CloseRun.period == period)
+            .first()
+        )
+        if existing_close:
+            result["close_run_id"] = existing_close.close_run_id
+            result["skipped_close"] = True
+            return result
+
+        has_uploads = db.query(MasterUpload).first() is not None
+        if not has_uploads:
+            return result
+
+        run = CloseRunService.start_close_run(
+            db=db,
+            period=period,
+            actor_id="system",
+            organization_id=org_id,
+            config_overrides={
+                "run_label": "Initial automated close",
+                "auto_triggered": True,
+            },
+        )
+        run = CloseRunService.execute_close_run_sync(db=db, close_run_id=run.close_run_id)
+        _append_idempotent_ledger_event(
+            db=db,
+            organization_id=org_id,
+            action_type="INITIAL_AUTOMATED_CLOSE",
+            target_entity="close_runs",
+            target_id=f"initial_automated_close_{period}",
+            payload_diff={
+                "label": "Initial automated close",
+                "period": period,
+                "close_run_id": run.close_run_id,
+                "status": run.status,
+                "summary": run.summary,
+            },
+        )
+        db.commit()
+        result["close_run_id"] = run.close_run_id
+        logger.info("Initial automated close completed for %s (run_id=%s)", period, run.close_run_id)
+    except Exception as exc:
+        logger.warning("Post-seed automation failed safely: %s", exc)
+    finally:
+        db.close()
+    return result
+
+
+def start_post_seed_automation_background(period: str = "2026-10") -> None:
+    """Runs post-seed duties bots + initial automated close in a daemon thread."""
+    threading.Thread(
+        target=run_post_seed_automation_sync,
+        args=(period,),
+        name=f"post-seed-automation-{period}",
+        daemon=True,
+    ).start()
+
+
+def start_escalation_background_tick(interval_seconds: int = 60) -> None:
+    """
+    Lightweight background tick every `interval_seconds` that performs a fast
+    read-only check for overdue SLA chase timers and writes only when due.
+    Prevents any DB writes on GET endpoints.
+    """
+    global _escalation_tick_started
+    with _escalation_tick_lock:
+        if _escalation_tick_started:
+            return
+        _escalation_tick_started = True
+
+    def _tick_loop() -> None:
+        from datetime import datetime, timezone
+        from app.config import settings
+        from app.models.close_run import ChaseNotification
+        from app.services.close_run_service import CloseRunService
+
+        while True:
+            time.sleep(interval_seconds)
+            db = SessionLocal()
+            try:
+                now = datetime.now(timezone.utc)
+                due_periods = (
+                    db.query(ChaseNotification.period)
+                    .filter(
+                        ChaseNotification.status.in_(["sent", "escalated"]),
+                        ChaseNotification.escalation_level != "hr",
+                        ChaseNotification.due_at.isnot(None),
+                        ChaseNotification.due_at <= now,
+                    )
+                    .distinct()
+                    .all()
+                )
+                for (p,) in due_periods:
+                    if p:
+                        CloseRunService.advance_escalation_for_period(db, p, settings.ORGANIZATION_ID)
+            except Exception as exc:
+                logger.debug("Background escalation tick skipped: %s", exc)
+            finally:
+                db.close()
+
+    threading.Thread(target=_tick_loop, name="close-sla-escalation-tick", daemon=True).start()
 
 
 def run_startup_demo_seed_sync() -> None:

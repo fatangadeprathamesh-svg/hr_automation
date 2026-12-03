@@ -151,11 +151,13 @@ export default function DataImportPage() {
   useEffect(() => {
     loadStats();
     loadHistory();
-    checkBackendHealth().then((res) => {
-      if ((res?.environment || '').toLowerCase() === 'production') {
-        setIsProduction(true);
-      }
-    }).catch(() => {});
+    checkBackendHealth()
+      .then((res) => {
+        if ((res?.environment || '').toLowerCase() === 'production') {
+          setIsProduction(true);
+        }
+      })
+      .catch((err) => setUploadError(err?.message || 'Failed to check backend health status.'));
   }, []);
 
   // Poll upload status while upload is not terminal
@@ -512,7 +514,14 @@ export default function DataImportPage() {
       </GlassCard>
 
       {/* Global Notifications */}
-      <ErrorBanner message={uploadError} onDismiss={() => setUploadError(null)} />
+      <ErrorBanner
+        message={uploadError}
+        onDismiss={() => setUploadError(null)}
+        onRetry={() => {
+          loadStats();
+          loadHistory();
+        }}
+      />
       {resetSuccessMsg && (
         <div className="rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-4 shadow-sm text-xs flex items-center justify-between">
           <div className="flex items-center gap-3 text-rose-800 dark:text-rose-200">

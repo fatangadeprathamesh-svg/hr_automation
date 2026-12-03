@@ -171,11 +171,23 @@ class AIExplainerService:
                 "title": "Badge vs. Timesheet Hours Variance",
                 "policy_summary": "Timesheet billable hours must match physical badge duration within a 30-minute tolerance threshold.",
                 "explanation": (
-                    f"A variance of {evidence.get('variance_minutes', 'exceeding 30')} minutes was found on {evidence.get('work_date', 'the recorded date')}. "
-                    f"Logged timesheet hours ({evidence.get('timesheet_hours', 'N/A')}h) differ from calculated badge presence ({evidence.get('attendance_hours', 'N/A')}h). "
-                    "This variance exceeds the permissible daily policy buffer."
+                    (
+                        f"Hours comparison on {evidence.get('work_date', 'the recorded date')} is marked "
+                        "'Not evaluable: missing punch' because the attendance punch is incomplete. "
+                        "This is an employee punch correction item (MISSING_PUNCH), not a broken source feed."
+                    )
+                    if "not evaluable" in str(evidence.get("message", "")).lower() or "missing punch" in str(evidence.get("message", "")).lower()
+                    else (
+                        f"A variance of {evidence.get('delta_minutes', evidence.get('variance_minutes', 'exceeding 30'))} minutes was found on {evidence.get('work_date', 'the recorded date')}. "
+                        f"Logged timesheet hours ({evidence.get('timesheet_hours', 'N/A')}h) differ from calculated badge presence ({evidence.get('attendance_hours', 'N/A')}h). "
+                        "This variance exceeds the permissible daily policy buffer."
+                    )
                 ),
-                "suggested_action": "Align your timesheet hours with your physical badge presence or submit an off-site/client travel justification.",
+                "suggested_action": (
+                    "Submit or approve the missing punch correction first; hours mismatch will re-evaluate automatically."
+                    if "not evaluable" in str(evidence.get("message", "")).lower() or "missing punch" in str(evidence.get("message", "")).lower()
+                    else "Align your timesheet hours with your physical badge presence or submit an off-site/client travel justification."
+                ),
             },
             "MISSING_RECEIPT": {
                 "title": "Receipt Missing for Expense Claim >= $25",

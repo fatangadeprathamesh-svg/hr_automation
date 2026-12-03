@@ -78,8 +78,8 @@ class HoursMismatchRule(BaseRule):
                 att_hours = float(att.hours_total)
             elif att.clock_in and att.clock_out:
                 att_hours = (att.clock_out - att.clock_in).total_seconds() / 3600.0
-            elif att.clock_in and not att.clock_out:
-                # Incomplete punch: cannot reliably compare hours -> UNKNOWN data health issue
+            elif (att.clock_in and not att.clock_out) or (att.clock_out and not att.clock_in):
+                # Missing punch is already audited by MISSING_PUNCH; not evaluable here, never a feed health error.
                 results.append(
                     RuleResult(
                         rule_id=self.rule_id,
@@ -89,11 +89,11 @@ class HoursMismatchRule(BaseRule):
                         evidence={
                             "record_id": record_id,
                             "work_date": date_str,
-                            "message": "Incomplete punch prevents hour comparison.",
+                            "message": "Not evaluable: missing punch",
                         },
-                        is_data_health_issue=True,
+                        is_data_health_issue=False,
                         policy_version=policy_version,
-                        suggested_action="Resolve missing punch before auditing hours.",
+                        suggested_action="Not evaluable: missing punch. Resolve the missing punch first.",
                     )
                 )
                 continue
@@ -101,7 +101,7 @@ class HoursMismatchRule(BaseRule):
                 att_hours = 0.0
 
             ot_appr = (getattr(att, "overtime_approved", "") or "").strip().upper()
-            expected_att_hours = att_hours if (att_hours <= 8.0 or ot_appr == "Y") else 8.0
+            expected_att_hours = 8.0 if (att_hours > 8.0 and ot_appr == "N") else att_hours
 
             diff = abs(ts_hours - expected_att_hours)
             delta_mins = round(diff * 60.0, 1)

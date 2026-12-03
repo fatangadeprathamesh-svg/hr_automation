@@ -84,7 +84,7 @@ export default function HRPage() {
           setSelectedMonth(res.default_period || res.current_period || res.periods[0]);
         }
       }
-    }).catch(() => {});
+    }).catch((err) => setError(err?.message || 'Failed to load available audit periods.'));
   }, []);
 
   const lastFetchRef = useRef(0);
@@ -106,7 +106,7 @@ export default function HRPage() {
     const onSeedReady = () => {
       fetchAuditPeriods().then((res) => {
         if (res?.periods?.length) setAvailableMonths(res.periods);
-      }).catch(() => {});
+      }).catch((err) => setError(err?.message || 'Failed to refresh audit periods.'));
       loadData(selectedMonth, true);
     };
     window.addEventListener('hr_seed_ready', onSeedReady);
@@ -268,7 +268,11 @@ export default function HRPage() {
   return (
     <div className="space-y-6">
       {/* Top Notification Alerts */}
-      <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      <ErrorBanner
+        message={error}
+        onDismiss={() => setError(null)}
+        onRetry={() => loadData(selectedMonth)}
+      />
       {successMsg && (
         <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-4 flex items-center justify-between text-emerald-800 dark:text-emerald-200 text-xs font-semibold">
           <div className="flex items-center gap-2">

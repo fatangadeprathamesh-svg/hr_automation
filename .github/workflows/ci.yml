@@ -29,7 +29,7 @@ jobs:
           ENVIRONMENT: development
           APP_ENV: dev
         run: |
-          pytest tests/test_close_runs.py tests/test_master_upload.py tests/test_stage1_imports.py tests/test_stage3_workflow.py tests/test_stage4_workflows.py tests/test_stage5_snapshot_export.py tests/test_stage6_auth.py tests/test_stage9_explainers.py tests/test_stage10_evaluation.py tests/test_dev_auth_and_sync.py tests/test_role_rbac_and_sync.py tests/test_cookie_consent.py tests/test_hr_duties.py -q
+          pytest tests/ -q
 
   frontend-build-and-test:
     runs-on: ubuntu-latest

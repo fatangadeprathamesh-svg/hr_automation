@@ -55,13 +55,14 @@ auth_rate_limiter = RateLimiter(
 # PASSWORD HASHING
 # -------------------------------------------------------------------------
 def hash_password(password: str) -> str:
-    """Hashes a plaintext password using bcrypt with salt factor 12."""
+    """Hashes a plaintext password using bcrypt with configurable cost (default 10 for demo)."""
     if len(password) < 6:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Password must be at least 6 characters long.",
         )
-    hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(12))
+    rounds = max(4, min(14, int(getattr(settings, "BCRYPT_ROUNDS", 10) or 10)))
+    hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds))
     return hashed.decode("utf-8")
 
 

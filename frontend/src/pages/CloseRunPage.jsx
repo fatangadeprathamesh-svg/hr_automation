@@ -93,8 +93,10 @@ export default function CloseRunPage() {
 
   const pollTimerRef = useRef(null);
 
-  useEffect(() => {
-    getAuthMode().then((res) => setIsDevMode(Boolean(res?.is_dev))).catch(() => {});
+  function loadInitialMeta() {
+    getAuthMode()
+      .then((res) => setIsDevMode(Boolean(res?.is_dev)))
+      .catch((e) => setError((prev) => prev || e?.message || 'Could not load auth/demo mode settings.'));
     fetchAuditPeriods()
       .then((res) => {
         if (res?.periods?.length) {
@@ -104,7 +106,11 @@ export default function CloseRunPage() {
           }
         }
       })
-      .catch(() => {});
+      .catch((e) => setError((prev) => prev || e?.message || 'Could not load audit periods.'));
+  }
+
+  useEffect(() => {
+    loadInitialMeta();
   }, []);
 
   useEffect(() => {
@@ -140,7 +146,7 @@ export default function CloseRunPage() {
           await loadAllForPeriod(period, updated.close_run_id);
         }
       } catch (e) {
-        console.warn('Close run poll error:', e);
+        setError(e?.message || 'Live status poll failed.');
       }
     }, 2000);
 
@@ -155,7 +161,7 @@ export default function CloseRunPage() {
     if (!Number.isFinite(val) || val < 0.5) return;
     fetchCloseImpact(period, val)
       .then((res) => setImpact(res))
-      .catch(() => {});
+      .catch((e) => setError(e?.message || 'Failed to recalculate impact metrics.'));
   }, [assumedMins, period]);
 
   async function loadAllForPeriod(targetPeriod, preferredRunId = null) {
@@ -185,7 +191,12 @@ export default function CloseRunPage() {
       if (chosen && chosen.status === 'completed') {
         fetchClosePack(chosen.close_run_id)
           .then((pack) => setGatePack(pack))
-          .catch(() => setGatePack(null));
+          .catch((e) => {
+            setGatePack(null);
+            if (!String(e?.message || '').toLowerCase().includes('not found')) {
+              setError(e?.message || 'Failed to load pre-payroll gate pack.');
+            }
+          });
       } else {
         setGatePack(null);
       }
@@ -414,7 +425,16 @@ export default function CloseRunPage() {
         </div>
       </GlassCard>
 
-      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      {error && (
+        <ErrorBanner
+          message={error}
+          onDismiss={() => setError(null)}
+          onRetry={() => {
+            loadInitialMeta();
+            loadAllForPeriod(period, activeRun?.close_run_id);
+          }}
+        />
+      )}
       {successMsg && (
         <div className="glass-panel rounded-2xl px-4 py-3 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between">
           <span>{successMsg}</span>
@@ -434,6 +454,11 @@ export default function CloseRunPage() {
                 Close Pipeline Timeline ({activeRun.period})
               </h3>
               <StatusPill status={activeRun.status} />
+              {activeRun.run_label && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
+                  {activeRun.run_label}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>Run ID: {activeRun.close_run_id.slice(0, 8)}</span>
@@ -957,11 +982,16 @@ export default function CloseRunPage() {
                       className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
                     >
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono font-bold text-slate-800 dark:text-white">
                             {r.close_run_id.slice(0, 8)}
                           </span>
                           <StatusPill status={r.status} />
+                          {r.run_label && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
+                              {r.run_label}
+                            </span>
+                          )}
                           <span className="text-slate-500">by {r.triggered_by}</span>
                         </div>
                         <div className="text-[11px] text-slate-500 mt-1">

@@ -24,6 +24,40 @@
 
 ---
 
+## Autonomous Month-End Close
+
+After startup seeding (300 employees, 13,263 records across October 2026), the system automatically runs one idempotent **`Initial automated close`** (actor: `system`, recorded in the SHA-256 ledger) plus the 10 duty bots so HR immediately sees populated Close Run, Auto-Resolved, Decisions, Impact, Alerts, and Duties views.
+
+> [!NOTE]
+> All measurements below were measured directly on a fresh SQLite database using the bundled **synthetic** dataset (`sample-data/hr_audit_demo_oct.csv` vs. `sample-data/hr_audit_demo_oct_ground_truth.csv`).
+
+### Measured Close Run Summary (`2026-10`, Synthetic Dataset)
+
+| Metric | Measured Value | Notes |
+|:---|:---:|:---|
+| **Close Run Duration** | **9.74s** | 7 sequential idempotent steps with 3x retry |
+| **Exceptions Found** | **329** | After deduplicating `LEAVE_CONFLICT` to 1 per employee-day |
+| **Auto-Resolved** | **96 (29.2%)** | `MISSING_PUNCH` (approved 6–9.5h TS), `HOURS_MISMATCH` ($\le$ 60m approved TS), duplicate later `DUPLICATE_CLAIM` |
+| **Chased / Escalated Tracked** | **233** | Routed to Employee $\rightarrow$ Manager $\rightarrow$ HR SLA timers |
+| **Left for Human Decisions** | **107** | Policy exceptions + non-auto-resolvable items |
+| **Pre-Payroll Gate (Ready vs. Held)** | **132 Ready / 168 Held** | 300 employees total; carved out cleanly in PDF + JSON packs |
+| **Estimated Time Saved** | **384.0 min (6.4h)** | **ASSUMPTION (editable in UI):** `4.0` minutes saved per auto-resolved exception (`96 * 4.0`) |
+
+### Per-Rule Precision & Recall vs. Synthetic October Ground Truth
+
+| Rule ID | Ground Truth | Detected | TP | FP | FN | Precision | Recall | Explanation |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---|
+| `MISSING_PUNCH` | 90 | 90 | 90 | 0 | 0 | **1.0000** | **1.0000** | Exact detection of unpaired clock-in / clock-out punches |
+| `PENDING_APPROVAL` | 107 | 107 | 107 | 0 | 0 | **1.0000** | **1.0000** | Matches case-insensitive/trimmed unapproved timesheets |
+| `OVERTIME_NO_APPROVAL` | 52 | 52 | 52 | 0 | 0 | **1.0000** | **1.0000** | Flags $> 9.5\text{h}$ without `overtime_approved = Y` |
+| `MISSING_RECEIPT` | 5 | 5 | 5 | 0 | 0 | **1.0000** | **1.0000** | Flags missing receipts for claims $\ge \$25$ |
+| `DUPLICATE_CLAIM` | 5 | 5 | 5 | 0 | 0 | **1.0000** | **1.0000** | Flags later identical claims only (`original` preserved) |
+| `OVER_LIMIT_CLAIM` | 4 | 4 | 4 | 0 | 0 | **1.0000** | **1.0000** | Flags claims exceeding category ceiling |
+| `LEAVE_CONFLICT` | 5 | 5 | 5 | 0 | 0 | **1.0000** | **1.0000** | Deduplicated to 1 finding per conflicting employee-day |
+| `HOURS_MISMATCH` | 66 | 61 | 61 | 0 | 5 | **1.0000** | **0.9242** | 5 synthetic misses (`TIM-032573`, `TIM-033309`, `TIM-033725`, `TIM-034062`, `TIM-035606`): badge hours ($8.67$–$9.40\text{h}$) with `overtime_approved=N` are capped to $8.0\text{h}$, putting `7.52`–`8.02h` timesheets within $\le 30\text{m}$ of `8.0h` |
+
+---
+
 ## 1. Executive Summary & Core Principles
 
 The **Month-End HR Self-Audit Assistant** empowers employees, managers, and HR administrators to verify and reconcile attendance punches, timesheet hours, expense claims, leave records, and compliance documentation prior to month-end payroll submission.
@@ -85,7 +119,7 @@ Unlike traditional surveillance tools or subjective grading algorithms, this sys
 | **Phase 7** | n8n Automation | Blueprints Workflows A–E, zero hardcoded credentials, 5-step controlled export integration tests. |
 | **Phase 8** | Rules Engine v2 | `LEAVE_CONFLICT`, `DUPLICATE_CLAIM`, `OVER_LIMIT_CLAIM`, `UNAPPROVED_OVERTIME`, `PENDING_APPROVALS`, `EXPIRING_DOCUMENTS`. |
 | **Phase 9** | Auxiliary AI Layer | Plain-English explainers, correction drafting assist, HR executive summary, PII scrub, offline fallback. |
-| **Phase 10**| Benchmark & Ground Truth | Labeled ground truth benchmark (28 test cases), evaluation script, 100% precision/recall, master documentation. |
+| **Phase 10**| Benchmark & Ground Truth | Labeled unit benchmark (28 synthetic cases), evaluation script (`evaluate_rules.py`), and October 300-employee ground-truth comparison. |
 | **Sprint 11**| Master Data Importer | Scalable 55-to-61 column CSV bulk ingestion (78,759 rows), chunked streaming upload, server-side paginated record viewer, rejected rows CSV export. |
 | **Sprint 12**| Enterprise RBAC & Duties | 4 discrete roles (Employee, Manager, HR Admin, IC Member), role-scoped navigation, IC Member POSH isolation, 12 statutory duties hub. |
 | **Sprint 13**| UI/UX Centering & Theme | Graphite & Ice Blue theme tokens, symmetrical layout centering, accessible eye toggle for passwords, auto-dismissing role notices. |
@@ -183,24 +217,22 @@ The system evaluates 9 deterministic rules against operational employee records:
 
 ---
 
-## 5. Dataset Verification & Precision/Recall Benchmark
+## 5. Dataset & Micro-Benchmark Verification
 
-The system has been verified against both the synthetic benchmark suite and the enterprise 78,759-row master dataset (`hr_audit_master.csv`) evaluated against ground truth (`issues_ground_truth.csv`):
+The rule engine is verified against both the 28-case synthetic unit micro-benchmark (`evaluation/ground_truth_dataset.json`, `evaluation/benchmark_report.json`) and the 300-employee October synthetic dataset (`sample-data/hr_audit_demo_oct.csv`, `sample-data/hr_audit_demo_oct_ground_truth.csv`, results in the [Autonomous Month-End Close](#autonomous-month-end-close) table above):
 
 ```
 ================================================================================
- MONTH-END HR SELF-AUDIT ASSISTANT - DETERMINISTIC RULE ENGINE BENCHMARK
+ MONTH-END HR SELF-AUDIT ASSISTANT - 28-CASE UNIT MICRO-BENCHMARK
 ================================================================================
 Rules Evaluated:         9
-Total Test Cases:        28
+Total Test Cases:        28 (synthetic unit cases only)
 --------------------------------------------------------------------------------
-Precision:               100.0% (14/14)  [Zero False Positives]
-Recall (Sensitivity):    100.0% (14/14)  [Zero False Negatives]
-Specificity:             100.0% (11/11)
-Accuracy:                100.0% (25/25)
-F1-Score:                1.0000
-Data Health Handling:    100.0% (3/3)    [Zero False Accusations]
+Micro-Benchmark Precision: 14/14 TP, 0 FP
+Micro-Benchmark Recall:    14/14 TP, 0 FN
+Data Health Handling:      3/3
 --------------------------------------------------------------------------------
+See "Autonomous Month-End Close" above for 300-employee October dataset metrics.
 ```
 
 ---
@@ -380,11 +412,11 @@ Render will automatically provision:
 2. Set **Root Directory** to `frontend`.
 3. Add Environment Variable:
    - `VITE_API_BASE`: `<your_deployed_backend_url>`
-4. Click **Deploy**. Vercel will automatically apply the pre-configured [vercel.json](file:///frontend/vercel.json) rewrite rules.
+4. Click **Deploy**. Vercel will automatically apply the pre-configured [`frontend/vercel.json`](frontend/vercel.json) rewrite rules.
 
 ### Option C: Deploy with Docker / Railway
 
-Both root and backend include a [Dockerfile](file:///backend/Dockerfile) and [Procfile](file:///backend/Procfile) for container platforms:
+Both root and backend include a [`backend/Dockerfile`](backend/Dockerfile) and [`backend/Procfile`](backend/Procfile) for container platforms:
 ```bash
 docker build -t hr-audit-backend backend/
 docker run -p 8000:8000 hr-audit-backend

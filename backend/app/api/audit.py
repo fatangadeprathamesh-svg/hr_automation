@@ -129,7 +129,10 @@ def get_hr_metrics(
 
     submitted_count = (
         db.query(SubmissionPack)
-        .filter(SubmissionPack.period == period, SubmissionPack.status.in_(["submitted", "approved"]))
+        .filter(
+            SubmissionPack.period == period,
+            func.lower(func.trim(SubmissionPack.status)).in_(["submitted", "approved"]),
+        )
         .count()
     )
     pending_count = max(0, total_employees - submitted_count)
@@ -229,6 +232,7 @@ def get_hr_metrics(
         "excessive_expense": "Over Limit Claim",
         "OVER_LIMIT_CLAIM": "Over Limit Claim",
         "EXPIRING_DOCUMENTS": "Expiring Document",
+        "PENDING_APPROVAL": "Pending Approval",
         "PENDING_APPROVALS": "Pending Approval",
     }
 
@@ -599,7 +603,16 @@ def get_my_readiness(
                 "rule_name": rule_id_clean.replace("_", " ").title(),
                 "title": rule_id_clean.replace("_", " ").title(),
                 "description": f.get("suggested_action") or f"Discrepancy detected under policy {f.get('rule_id')}",
-                "status": "Open" if f.get("status") == "fail" else "Under Review",
+                "status": (
+                    "Open"
+                    if f.get("status") == "fail"
+                    else (
+                        "Not Evaluable"
+                        if "not evaluable" in str(ev.get("message", "")).lower()
+                        or "not evaluable" in str(f.get("suggested_action", "")).lower()
+                        else "Under Review"
+                    )
+                ),
                 "severity": (f.get("severity") or "blocking").upper(),
                 "date": str(date_val),
                 "evidence": ev_str or str(ev),

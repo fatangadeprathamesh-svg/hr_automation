@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     N8N_SERVICE_API_KEY: str = "n8n_secret_service_token_dev_placeholder"
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRATION_MINUTES: int = 480
+    BCRYPT_ROUNDS: int = 10
     GOOGLE_CLIENT_ID: Optional[str] = None
     POSH_ENCRYPTION_KEY: str = "9kITcpy5f5xwWB0f9uqA1CCjDcLA_EdevoGJSROIJQc="
 
