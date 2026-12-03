@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { UserCheck, Users, Shield, ScrollText, LogOut, FileSearch, UploadCloud, Briefcase } from 'lucide-react';
+import { UserCheck, Users, Shield, ScrollText, LogOut, FileSearch, UploadCloud, Briefcase, PlayCircle } from 'lucide-react';
 import { logout, getCurrentPersona } from '../../api';
 
 export default function Sidebar() {
@@ -12,6 +12,7 @@ export default function Sidebar() {
     { to: '/employee', label: 'Employee', icon: UserCheck, roles: ['employee'] },
     { to: '/manager', label: 'Manager', icon: Users, roles: ['manager'] },
     { to: '/hr', label: 'HR Admin', icon: Shield, roles: ['hr_admin', 'hr'] },
+    { to: '/close-run', label: 'Close Run', icon: PlayCircle, roles: ['hr_admin', 'hr'] },
     { to: '/duties', label: 'Duties', icon: Briefcase, roles: ['employee', 'manager', 'hr_admin', 'hr', 'ic_member'] },
     { to: '/data-import', label: 'Import', icon: UploadCloud, roles: ['hr_admin', 'hr'] },
     { to: '/audit-log', label: 'Audit log', icon: ScrollText, roles: ['manager', 'hr_admin', 'hr'] },

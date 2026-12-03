@@ -1900,3 +1900,97 @@ export async function triggerAIDraft(dutyKey, context) {
     body: JSON.stringify({ context }),
   });
 }
+
+// ===========================================================================
+// Autonomous Month-End Close Run Engine API Services (HR Admin Only)
+// ===========================================================================
+
+export async function startCloseRun(payload) {
+  return apiFetch('/api/close-runs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchCloseRuns(period = null) {
+  const q = period ? `?period=${encodeURIComponent(period)}` : '';
+  return apiFetch(`/api/close-runs${q}`);
+}
+
+export async function fetchCloseRun(closeRunId) {
+  return apiFetch(`/api/close-runs/${encodeURIComponent(closeRunId)}`);
+}
+
+export async function retryCloseRun(closeRunId) {
+  return apiFetch(`/api/close-runs/${encodeURIComponent(closeRunId)}/retry`, {
+    method: 'POST',
+  });
+}
+
+export async function advanceCloseEscalation(closeRunId) {
+  return apiFetch(`/api/close-runs/${encodeURIComponent(closeRunId)}/advance-escalation`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchClosePack(closeRunId) {
+  return apiFetch(`/api/close-runs/${encodeURIComponent(closeRunId)}/pack`);
+}
+
+export async function downloadClosePackFile(closeRunId, fileType = 'pdf') {
+  const token = getToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(
+    `${API_BASE}/api/close-runs/${encodeURIComponent(closeRunId)}/export/${encodeURIComponent(fileType)}`,
+    { headers, credentials: 'include' }
+  );
+  if (res.status === 401 || res.status === 403) {
+    handleAuthHttpFailure(res.status);
+  }
+  if (!res.ok) {
+    throw new Error(`Failed to download close pack ${fileType.toUpperCase()} file.`);
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `close_pack_${closeRunId.slice(0, 8)}.${fileType}`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(url);
+}
+
+export async function fetchAutoResolved(period) {
+  return apiFetch(`/api/close-runs/period/${encodeURIComponent(period)}/auto-resolved`);
+}
+
+export async function undoAutoResolution(resolutionId, reason = 'HR manual undo') {
+  return apiFetch(`/api/auto-resolutions/${encodeURIComponent(resolutionId)}/undo`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function fetchDecisionsNeeded(period) {
+  return apiFetch(`/api/close-runs/period/${encodeURIComponent(period)}/decisions`);
+}
+
+export async function decideCloseItem(period, payload) {
+  return apiFetch(`/api/close-runs/period/${encodeURIComponent(period)}/decisions`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchCloseImpact(period, assumedMinutes = 4.0) {
+  return apiFetch(
+    `/api/close-runs/period/${encodeURIComponent(period)}/impact?assumed_minutes=${encodeURIComponent(assumedMinutes)}`
+  );
+}
+
+export async function fetchHrAlerts(period = '2026-10', staleHours = 24.0) {
+  return apiFetch(
+    `/api/alerts?period=${encodeURIComponent(period)}&stale_hours=${encodeURIComponent(staleHours)}`
+  );
+}

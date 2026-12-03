@@ -32,6 +32,14 @@ from app.models.master_hr import (
     MasterUpload,
     MasterHRRecord,
 )
+from app.models.close_run import (
+    CloseRun,
+    CloseRunStep,
+    AutoResolution,
+    ChaseNotification,
+    CloseDecision,
+    PayrollGatePack,
+)
 from app.models.duties import (
     DutyTask,
     ComplianceDeadline,
@@ -222,6 +230,12 @@ def purge_all_demo_data(db: Session) -> dict:
         ("otp_verifications", OTPVerification),
         ("master_hr_records", MasterHRRecord),
         ("master_uploads", MasterUpload),
+        ("payroll_gate_packs", PayrollGatePack),
+        ("close_decisions", CloseDecision),
+        ("chase_notifications", ChaseNotification),
+        ("auto_resolutions", AutoResolution),
+        ("close_run_steps", CloseRunStep),
+        ("close_runs", CloseRun),
     ]
 
     for name, model in truncate_models:

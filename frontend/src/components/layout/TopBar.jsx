@@ -1,16 +1,40 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Sun, Moon, ShieldAlert, ChevronDown, Check } from 'lucide-react';
-import { API_BASE, getCurrentPersona, switchPersonaSession, PERSONAS, getSavedTheme, saveTheme, checkBackendHealth, getRoleHome, subscribeApiError, getAuthMode } from '../../api';
+import { Sun, Moon, ShieldAlert, ChevronDown, Check, Bell, AlertTriangle, ArrowRight } from 'lucide-react';
+import { API_BASE, getCurrentPersona, switchPersonaSession, PERSONAS, getSavedTheme, saveTheme, checkBackendHealth, getRoleHome, subscribeApiError, getAuthMode, fetchHrAlerts } from '../../api';
 
 export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaChange = null }) {
   const navigate = useNavigate();
   const [theme, setTheme] = useState(getSavedTheme());
   const [persona, setCurrent] = useState(getCurrentPersona());
   const [menuOpen, setMenuOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [hrAlerts, setHrAlerts] = useState({ alert_count: 0, alerts: [], forecast_message: '' });
   const [backendStatus, setBackendStatus] = useState({ checked: false, online: false });
   const [recentError, setRecentError] = useState(null);
   const [isDevMode, setIsDevMode] = useState(false);
+
+  const isHrUser = persona?.role === 'hr_admin' || persona?.role === 'hr';
+
+  useEffect(() => {
+    if (!isHrUser) {
+      setHrAlerts({ alert_count: 0, alerts: [], forecast_message: '' });
+      return;
+    }
+    let active = true;
+    async function loadAlerts() {
+      try {
+        const res = await fetchHrAlerts('2026-10');
+        if (active && res) setHrAlerts(res);
+      } catch (_) {}
+    }
+    loadAlerts();
+    const timer = setInterval(loadAlerts, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isHrUser, persona?.id]);
 
   useEffect(() => {
     let active = true;
@@ -139,8 +163,71 @@ export default function TopBar({ title = 'HR Self-Audit Assistant', onPersonaCha
         </span>
       </div>
 
-      {/* Controls: Persona Switcher + Theme Toggle */}
+      {/* Controls: Alerts Bell (HR only) + Persona Switcher + Theme Toggle */}
       <div className="flex items-center gap-3">
+        {isHrUser && (
+          <div className="relative">
+            <button
+              onClick={() => {
+                setAlertsOpen(!alertsOpen);
+                setMenuOpen(false);
+              }}
+              className="relative p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-800 transition-colors border border-slate-200 dark:border-slate-700 focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none shadow-sm"
+              aria-label="HR Close Alerts"
+              title="HR Close Alerts"
+            >
+              <Bell className="w-4 h-4" />
+              {hrAlerts.alert_count > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow">
+                  {hrAlerts.alert_count}
+                </span>
+              )}
+            </button>
+
+            {alertsOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setAlertsOpen(false)} aria-hidden="true" />
+                <div className="absolute right-0 mt-2.5 w-80 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl py-3 z-50 border border-slate-200 dark:border-slate-700">
+                  <div className="px-4 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                      Close & Control Alerts
+                    </span>
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500">
+                      {hrAlerts.alert_count} active
+                    </span>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                    {(hrAlerts.alerts || []).length === 0 ? (
+                      <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                        No alerts detected.
+                      </div>
+                    ) : (
+                      (hrAlerts.alerts || []).map((a) => (
+                        <div key={a.id} className="px-4 py-2.5 text-xs">
+                          <div className="font-semibold text-slate-900 dark:text-white">{a.title}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{a.detail}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="px-4 pt-2 mt-1 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      onClick={() => {
+                        setAlertsOpen(false);
+                        navigate('/close-run?tab=alerts');
+                      }}
+                      className="w-full py-1.5 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-95"
+                    >
+                      <span>Open Close Run Alerts</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         {/* Persona Switcher Dropdown */}
         <div className="relative">
           <button

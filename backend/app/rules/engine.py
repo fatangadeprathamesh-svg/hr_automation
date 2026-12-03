@@ -15,6 +15,7 @@ from app.models.hr import (
     AuditFlag,
     AuditEvent,
 )
+from app.models.close_run import AutoResolution, CloseDecision
 from app.models.base import generate_uuid
 from app.rules.base import BaseRule, RuleResult, RuleOutcome, RuleSeverity
 from app.rules.missing_punch import MissingPunchRule
@@ -96,7 +97,9 @@ class AuditEngine:
         else:
             self.rules = rules
 
-    def get_or_create_policy(self, db: Session, policy_version_id: Optional[str] = None) -> PolicyVersion:
+    def get_or_create_policy(
+        self, db: Session, policy_version_id: Optional[str] = None, commit: bool = True
+    ) -> PolicyVersion:
         p_id = policy_version_id or DEFAULT_POLICY_VERSION
         policy = db.query(PolicyVersion).filter(PolicyVersion.policy_version == p_id).first()
         if not policy:
@@ -108,16 +111,23 @@ class AuditEngine:
                 is_active=True,
             )
             db.add(policy)
-            db.commit()
-            db.refresh(policy)
+            if commit:
+                db.commit()
+                db.refresh(policy)
+            else:
+                db.flush()
         else:
             # Ensure any new default rule configuration sections exist
             merged_config = dict(DEFAULT_POLICY_CONFIG)
             if policy.rule_configurations:
                 merged_config.update(policy.rule_configurations)
-            policy.rule_configurations = merged_config
-            db.commit()
-            db.refresh(policy)
+            if policy.rule_configurations != merged_config:
+                policy.rule_configurations = merged_config
+                if commit:
+                    db.commit()
+                    db.refresh(policy)
+                else:
+                    db.flush()
         return policy
 
     def run_audit(
@@ -133,7 +143,7 @@ class AuditEngine:
         Executes deterministic rules against an employee's month-end data.
         Persists AuditRun and AuditFlags.
         """
-        policy = self.get_or_create_policy(db, policy_version_id)
+        policy = self.get_or_create_policy(db, policy_version_id, commit=commit)
         start_d, end_d = get_period_date_range(period)
 
         # 1. Gather context using clean date boundary filtering
@@ -197,16 +207,30 @@ class AuditEngine:
             rule_flags = rule.evaluate(context, policy.rule_configurations, policy.policy_version)
             all_results.extend(rule_flags)
 
+        overrides = self._load_resolved_overrides(db, period, employee_id=employee_id)
+
+        def _resolve_status(r: RuleResult) -> str:
+            if r.status not in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN):
+                return "resolved"
+            rec_id = r.evidence.get("record_id")
+            key = (employee_id, r.rule_id, str(rec_id) if rec_id else "")
+            return overrides.get(key, "unresolved")
+
+        flag_resolutions = [_resolve_status(r) for r in all_results]
+
         # 3. Aggregate metrics
         blocking_count = sum(
-            1 for r in all_results
-            if r.status == RuleOutcome.FAIL and r.severity == RuleSeverity.BLOCKING
+            1 for r, res_st in zip(all_results, flag_resolutions)
+            if r.status == RuleOutcome.FAIL and r.severity == RuleSeverity.BLOCKING and res_st == "unresolved"
         )
         warning_count = sum(
-            1 for r in all_results
-            if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN)
+            1 for r, res_st in zip(all_results, flag_resolutions)
+            if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) and res_st == "unresolved"
         )
-        has_data_health_issue = any(r.is_data_health_issue for r in all_results) or not is_attendance_feed_complete
+        has_data_health_issue = any(
+            r.is_data_health_issue and res_st == "unresolved"
+            for r, res_st in zip(all_results, flag_resolutions)
+        ) or not is_attendance_feed_complete
         data_health = "incomplete" if has_data_health_issue else "complete"
 
         # Submission gate pre-check: zero blockers AND complete data health
@@ -240,7 +264,7 @@ class AuditEngine:
 
         # 5. Persist Flags keyed by rule + record_id
         persisted_flags = []
-        for r in all_results:
+        for r, res_st in zip(all_results, flag_resolutions):
             rec_id = r.evidence.get("record_id")
             flag = AuditFlag(
                 flag_id=generate_uuid(),
@@ -253,7 +277,7 @@ class AuditEngine:
                 evidence=r.evidence,
                 policy_version=r.policy_version,
                 suggested_action=r.suggested_action,
-                resolution_status="unresolved" if r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) else "resolved",
+                resolution_status=res_st,
             )
             db.add(flag)
             persisted_flags.append(flag)
@@ -289,11 +313,37 @@ class AuditEngine:
             ],
         }
 
+    @staticmethod
+    def _load_resolved_overrides(
+        db: Session, period: str, employee_id: Optional[str] = None
+    ) -> Dict[tuple, str]:
+        """Returns active auto-resolution or HR-decision overrides for the period."""
+        overrides: Dict[tuple, str] = {}
+        ar_q = db.query(AutoResolution).filter(
+            AutoResolution.period == period,
+            AutoResolution.status == "applied",
+        )
+        dec_q = db.query(CloseDecision).filter(
+            CloseDecision.period == period,
+            CloseDecision.decision == "approved",
+        )
+        if employee_id:
+            ar_q = ar_q.filter(AutoResolution.employee_id == employee_id)
+            dec_q = dec_q.filter(CloseDecision.employee_id == employee_id)
+
+        for ar in ar_q.all():
+            overrides[(ar.employee_id, ar.rule_id, str(ar.record_id or ""))] = "auto_resolved"
+        for dec in dec_q.all():
+            overrides[(dec.employee_id, dec.rule_id, str(dec.record_id or ""))] = "waived"
+        return overrides
+
     def evaluate_all_employees(
         self,
         db: Session,
         period: Optional[str] = None,
         trigger_source: str = "batch_evaluation",
+        write_ledger_event: bool = True,
+        commit: bool = True,
     ) -> Dict[str, Any]:
         """
         Executes audit evaluation across all employees for specified or detected periods.
@@ -320,7 +370,7 @@ class AuditEngine:
             if not periods:
                 periods.add("2026-10")
 
-        policy = self.get_or_create_policy(db, None)
+        policy = self.get_or_create_policy(db, None, commit=commit)
         employees = db.query(Employee).all()
 
         docs_by_emp = defaultdict(list)
@@ -370,6 +420,7 @@ class AuditEngine:
                 db.query(AuditRun).filter(AuditRun.period == p).delete(synchronize_session=False)
             db.flush()
 
+            overrides = self._load_resolved_overrides(db, p)
             new_runs = []
             new_flags = []
             now_ts = datetime.now(timezone.utc)
@@ -392,15 +443,25 @@ class AuditEngine:
                 for rule in self.rules:
                     all_results.extend(rule.evaluate(context, policy.rule_configurations, policy.policy_version))
 
+                flag_resolutions = [
+                    overrides.get((eid, r.rule_id, str(r.evidence.get("record_id") or "")), "unresolved")
+                    if r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN)
+                    else "resolved"
+                    for r in all_results
+                ]
+
                 blocking_count = sum(
-                    1 for r in all_results
-                    if r.status == RuleOutcome.FAIL and r.severity == RuleSeverity.BLOCKING
+                    1 for r, res_st in zip(all_results, flag_resolutions)
+                    if r.status == RuleOutcome.FAIL and r.severity == RuleSeverity.BLOCKING and res_st == "unresolved"
                 )
                 warning_count = sum(
-                    1 for r in all_results
-                    if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN)
+                    1 for r, res_st in zip(all_results, flag_resolutions)
+                    if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) and res_st == "unresolved"
                 )
-                has_data_health_issue = any(r.is_data_health_issue for r in all_results) or not is_attendance_feed_complete
+                has_data_health_issue = any(
+                    r.is_data_health_issue and res_st == "unresolved"
+                    for r, res_st in zip(all_results, flag_resolutions)
+                ) or not is_attendance_feed_complete
                 data_health = "incomplete" if has_data_health_issue else "complete"
                 submission_allowed = (blocking_count == 0 and data_health == "complete")
 
@@ -418,7 +479,7 @@ class AuditEngine:
                     "created_at": now_ts,
                 })
 
-                for r in all_results:
+                for r, res_st in zip(all_results, flag_resolutions):
                     rec_id = r.evidence.get("record_id")
                     new_flags.append({
                         "flag_id": generate_uuid(),
@@ -431,7 +492,7 @@ class AuditEngine:
                         "evidence": r.evidence,
                         "policy_version": r.policy_version,
                         "suggested_action": r.suggested_action,
-                        "resolution_status": "unresolved" if r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) else "resolved",
+                        "resolution_status": res_st,
                         "created_at": now_ts,
                     })
 
@@ -446,31 +507,35 @@ class AuditEngine:
             if new_flags:
                 for i in range(0, len(new_flags), 2000):
                     db.execute(AuditFlag.__table__.insert(), new_flags[i:i + 2000])
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
 
         # 3. Write immutable audit ledger event
         run_batch_id = generate_uuid()
-        try:
-            db.add(AuditEvent(
-                organization_id="ORG_DEMO_01",
-                actor_id="system",
-                actor_role="system",
-                action_type="EVALUATION_RUN",
-                target_entity="audit_runs",
-                target_id=run_batch_id,
-                payload_diff={
-                    "run_batch_id": run_batch_id,
-                    "periods": sorted_periods,
-                    "total_employees": len(employees),
-                    "total_runs": total_runs,
-                    "total_blocking": total_blocking,
-                    "total_warning": total_warning,
-                    "trigger_source": trigger_source,
-                }
-            ))
-            db.commit()
-        except Exception:
-            db.rollback()
+        if write_ledger_event:
+            try:
+                db.add(AuditEvent(
+                    organization_id="ORG_DEMO_01",
+                    actor_id="system",
+                    actor_role="system",
+                    action_type="EVALUATION_RUN",
+                    target_entity="audit_runs",
+                    target_id=run_batch_id,
+                    payload_diff={
+                        "run_batch_id": run_batch_id,
+                        "periods": sorted_periods,
+                        "total_employees": len(employees),
+                        "total_runs": total_runs,
+                        "total_blocking": total_blocking,
+                        "total_warning": total_warning,
+                        "trigger_source": trigger_source,
+                    }
+                ))
+                db.commit()
+            except Exception:
+                db.rollback()
 
         return {
             "run_batch_id": run_batch_id,

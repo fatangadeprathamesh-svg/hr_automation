@@ -46,6 +46,14 @@ from app.models.duties import (
     PerformanceReview,
 )
 from app.models.consent import ConsentLog
+from app.models.close_run import (
+    CloseRun,
+    CloseRunStep,
+    AutoResolution,
+    ChaseNotification,
+    CloseDecision,
+    PayrollGatePack,
+)
 
 __all__ = [
     "Base",

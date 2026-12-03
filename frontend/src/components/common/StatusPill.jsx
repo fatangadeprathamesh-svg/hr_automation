@@ -14,16 +14,16 @@ export default function StatusPill({ status, size = 'md' }) {
     text: status || 'Resolved',
   };
 
-  if (norm.includes('blocking') || norm.includes('fail') || norm.includes('rejected')) {
+  if (norm.includes('blocking') || norm.includes('fail') || norm.includes('rejected') || norm.includes('critical')) {
     config = {
       bg: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
       icon: ShieldAlert,
       text: status || 'Blocking',
     };
-  } else if (norm.includes('warning') || norm.includes('awaiting') || norm.includes('pending') || norm.includes('open')) {
+  } else if (norm.includes('warning') || norm.includes('awaiting') || norm.includes('pending') || norm.includes('open') || norm.includes('high') || norm.includes('running') || norm.includes('queued') || norm.includes('undone')) {
     config = {
       bg: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
-      icon: norm.includes('awaiting') || norm.includes('pending') ? Clock : AlertTriangle,
+      icon: norm.includes('awaiting') || norm.includes('pending') || norm.includes('running') || norm.includes('queued') ? Clock : AlertTriangle,
       text: status || 'Warning',
     };
   } else if (norm.includes('resolved') || norm.includes('pass') || norm.includes('approved') || norm.includes('submitted')) {

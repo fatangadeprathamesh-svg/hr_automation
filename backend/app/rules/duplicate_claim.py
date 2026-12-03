@@ -19,7 +19,11 @@ class DuplicateClaimRule(BaseRule):
         2. Same employee, event_date, expense_category, and amount.
         """
         results: List[RuleResult] = []
-        claims = context.get("expense_claims", [])
+        raw_claims = context.get("expense_claims", [])
+        claims = [
+            c for c in raw_claims
+            if (getattr(c, "approval_state", "") or "").strip().lower() not in ("withdrawn", "cancelled", "rejected")
+        ]
 
         if not claims:
             results.append(

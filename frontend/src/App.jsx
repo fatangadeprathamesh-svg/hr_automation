@@ -9,6 +9,7 @@ import { getCurrentPersona, getRoleHome, isAuthenticated, getToken, validateSess
 const EmployeePage = lazy(() => import('./pages/EmployeePage'));
 const ManagerPage = lazy(() => import('./pages/ManagerPage'));
 const HRPage = lazy(() => import('./pages/HRPage'));
+const CloseRunPage = lazy(() => import('./pages/CloseRunPage'));
 const AuditLogPage = lazy(() => import('./pages/AuditLogPage'));
 const DataImportPage = lazy(() => import('./pages/DataImportPage'));
 const DutiesHubPage = lazy(() => import('./pages/DutiesHubPage'));
@@ -157,105 +158,113 @@ export default function App() {
     <BrowserRouter>
       <AuthEventBridge onUnauthorized={() => setPersona(null)} />
       <Suspense fallback={<SessionValidatingScreen />}>
-      <Routes>
-        {/* Home route: redirects to /login when unauthenticated, else the authenticated user's role home */}
-        <Route
-          path="/"
-          element={<HomeRedirect authChecking={authChecking} persona={persona} serverError={serverError} />}
-        />
+        <Routes>
+          {/* Home route: redirects to /login when unauthenticated, else the authenticated user's role home */}
+          <Route
+            path="/"
+            element={<HomeRedirect authChecking={authChecking} persona={persona} serverError={serverError} />}
+          />
 
-        {/* Public Authentication Shell Routes */}
-        <Route
-          path="/login"
-          element={
-            <LoginRouteGuard authChecking={authChecking} persona={persona}>
-              <LoginPage />
-            </LoginRouteGuard>
-          }
-        />
-        <Route path="/verify" element={<VerifyOtpPage />} />
-        <Route path="/verify-otp" element={<VerifyOtpPage />} />
+          {/* Public Authentication Shell Routes */}
+          <Route
+            path="/login"
+            element={
+              <LoginRouteGuard authChecking={authChecking} persona={persona}>
+                <LoginPage />
+              </LoginRouteGuard>
+            }
+          />
+          <Route path="/verify" element={<VerifyOtpPage />} />
+          <Route path="/verify-otp" element={<VerifyOtpPage />} />
 
-        {/* Public Legal & Transparency Routes */}
-        <Route path="/privacy" element={<PrivacyPolicyPage />} />
-        <Route path="/terms" element={<TermsOfUsePage />} />
-        <Route path="/cookies" element={<CookiePolicyPage />} />
-        <Route path="/contact" element={<ContactPage />} />
+          {/* Public Legal & Transparency Routes */}
+          <Route path="/privacy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms" element={<TermsOfUsePage />} />
+          <Route path="/cookies" element={<CookiePolicyPage />} />
+          <Route path="/contact" element={<ContactPage />} />
 
-        {/* Protected Application Shell Routes wrapped by AppLayout */}
-        <Route
-          element={
-            <AppLayout
-              key={persona?.id || 'anon'}
-              title="Month-End HR Self-Audit Assistant"
-              onPersonaChange={handlePersonaChange}
+          {/* Protected Application Shell Routes wrapped by AppLayout */}
+          <Route
+            element={
+              <AppLayout
+                key={persona?.id || 'anon'}
+                title="Month-End HR Self-Audit Assistant"
+                onPersonaChange={handlePersonaChange}
+              />
+            }
+          >
+            <Route
+              path="/employee"
+              element={
+                <RoleRouteGuard allowedRoles={['employee']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <EmployeePage key={persona?.id} />
+                </RoleRouteGuard>
+              }
             />
-          }
-        >
-          <Route
-            path="/employee"
-            element={
-              <RoleRouteGuard allowedRoles={['employee']} authChecking={authChecking} persona={persona} serverError={serverError}>
-                <EmployeePage key={persona?.id} />
-              </RoleRouteGuard>
-            }
-          />
-          <Route
-            path="/manager"
-            element={
-              <RoleRouteGuard allowedRoles={['manager']} authChecking={authChecking} persona={persona} serverError={serverError}>
-                <ManagerPage key={persona?.id} />
-              </RoleRouteGuard>
-            }
-          />
-          <Route
-            path="/hr"
-            element={
-              <RoleRouteGuard allowedRoles={['hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
-                <HRPage key={persona?.id} />
-              </RoleRouteGuard>
-            }
-          />
-          <Route
-            path="/duties"
-            element={
-              <RoleRouteGuard allowedRoles={['employee', 'manager', 'hr_admin', 'hr', 'ic_member']} authChecking={authChecking} persona={persona} serverError={serverError}>
-                <DutiesHubPage key={persona?.id} />
-              </RoleRouteGuard>
-            }
-          />
-          <Route
-            path="/duties/:dutyKey"
-            element={
-              <DutyRouteGuard authChecking={authChecking} persona={persona} serverError={serverError}>
-                <DutyDetailPage key={persona?.id} />
-              </DutyRouteGuard>
-            }
-          />
-          <Route
-            path="/data-import"
-            element={
-              <RoleRouteGuard allowedRoles={['hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
-                <DataImportPage key={persona?.id} />
-              </RoleRouteGuard>
-            }
-          />
-          <Route
-            path="/audit-log"
-            element={
-              <RoleRouteGuard allowedRoles={['manager', 'hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
-                <AuditLogPage key={persona?.id} />
-              </RoleRouteGuard>
-            }
-          />
-        </Route>
+            <Route
+              path="/manager"
+              element={
+                <RoleRouteGuard allowedRoles={['manager']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <ManagerPage key={persona?.id} />
+                </RoleRouteGuard>
+              }
+            />
+            <Route
+              path="/hr"
+              element={
+                <RoleRouteGuard allowedRoles={['hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <HRPage key={persona?.id} />
+                </RoleRouteGuard>
+              }
+            />
+            <Route
+              path="/close-run"
+              element={
+                <RoleRouteGuard allowedRoles={['hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <CloseRunPage key={persona?.id} />
+                </RoleRouteGuard>
+              }
+            />
+            <Route
+              path="/duties"
+              element={
+                <RoleRouteGuard allowedRoles={['employee', 'manager', 'hr_admin', 'hr', 'ic_member']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <DutiesHubPage key={persona?.id} />
+                </RoleRouteGuard>
+              }
+            />
+            <Route
+              path="/duties/:dutyKey"
+              element={
+                <DutyRouteGuard authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <DutyDetailPage key={persona?.id} />
+                </DutyRouteGuard>
+              }
+            />
+            <Route
+              path="/data-import"
+              element={
+                <RoleRouteGuard allowedRoles={['hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <DataImportPage key={persona?.id} />
+                </RoleRouteGuard>
+              }
+            />
+            <Route
+              path="/audit-log"
+              element={
+                <RoleRouteGuard allowedRoles={['manager', 'hr_admin', 'hr']} authChecking={authChecking} persona={persona} serverError={serverError}>
+                  <AuditLogPage key={persona?.id} />
+                </RoleRouteGuard>
+              }
+            />
+          </Route>
 
-        {/* Fallback: Unknown URLs navigate to role home if authenticated, else /login */}
-        <Route
-          path="*"
-          element={<HomeRedirect authChecking={authChecking} persona={persona} serverError={serverError} />}
-        />
-      </Routes>
+          {/* Fallback: Unknown URLs navigate to role home if authenticated, else /login */}
+          <Route
+            path="*"
+            element={<HomeRedirect authChecking={authChecking} persona={persona} serverError={serverError} />}
+          />
+        </Routes>
       </Suspense>
 
       {/* Global DPDP Act 2023 Compliant Cookie & Privacy Consent Banner */}

@@ -29,6 +29,7 @@ from app.api.explainers import router as explainers_router
 from app.api.master_uploads import router as master_uploads_router
 from app.api.duties import router as duties_router
 from app.api.consent import router as consent_router
+from app.api.close_runs import router as close_runs_router
 from app.services.purge_service import ensure_baseline_schema_and_accounts, purge_all_demo_data
 from app.services.startup_seed_service import (
     run_alembic_migrations,
@@ -104,6 +105,7 @@ app.include_router(explainers_router)
 app.include_router(master_uploads_router)
 app.include_router(duties_router)
 app.include_router(consent_router)
+app.include_router(close_runs_router)
 
 
 @app.exception_handler(Exception)
