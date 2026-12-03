@@ -115,6 +115,16 @@ def _pick_hr_admin_id(employees: List[Employee]) -> str:
     return "EMP0003"
 
 
+def _load_hourly_rates(db: Session) -> Dict[str, float]:
+    """Derives approximate hourly rates from monthly_gross salary rows (safe if absent)."""
+    rates: Dict[str, float] = {}
+    for s in db.query(EmployeeSalary).all():
+        mg = float(getattr(s, "monthly_gross", 0) or 0)
+        if mg > 0:
+            rates[s.employee_id] = round(mg / 160.0, 2)
+    return rates
+
+
 def _compute_money_at_risk(
     rule_id: str,
     evidence: Dict[str, Any],
@@ -989,7 +999,7 @@ class CloseRunService:
         emp_by_id = {e.employee_id: e for e in employees}
         emp_by_name = {e.full_name.strip().lower(): e for e in employees if e.full_name}
         hr_admin_id = _pick_hr_admin_id(employees)
-        salaries = {s.employee_id: float(s.hourly_rate) for s in db.query(EmployeeSalary).all()}
+        salaries = _load_hourly_rates(db)
 
         runs = db.query(AuditRun).filter(AuditRun.period == period).all()
         run_emp_map = {r.audit_run_id: r.employee_id for r in runs}
@@ -1236,7 +1246,21 @@ class CloseRunService:
         organization_id: str,
         now_override: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """Advances any due SLA timers immediately (used during polling or DEV demos)."""
+        """Advances any due SLA timers; stays strictly read-only when zero timers are overdue."""
+        now = now_override or _utcnow()
+        has_due = (
+            db.query(ChaseNotification.notification_id)
+            .filter(
+                ChaseNotification.period == period,
+                ChaseNotification.status.in_(["sent", "escalated"]),
+                ChaseNotification.escalation_level.in_(["employee", "manager"]),
+                ChaseNotification.due_at <= now,
+            )
+            .first()
+        )
+        if not has_due:
+            return {"newly_escalated_to_manager": 0, "newly_escalated_to_hr": 0, "total_in_hr_queue": 0}
+
         latest_run = (
             db.query(CloseRun)
             .filter(CloseRun.organization_id == organization_id, CloseRun.period == period)
@@ -1245,9 +1269,10 @@ class CloseRunService:
         )
         if not latest_run:
             return {"newly_escalated_to_manager": 0, "newly_escalated_to_hr": 0, "total_in_hr_queue": 0}
-        res = CloseRunService._step_escalate(db, latest_run, now_override=now_override)
-        latest_run.summary = CloseRunService._build_run_summary(db, latest_run, dict(latest_run.summary or {}))
-        db.commit()
+        res = CloseRunService._step_escalate(db, latest_run, now_override=now)
+        if res["newly_escalated_to_manager"] or res["newly_escalated_to_hr"]:
+            latest_run.summary = CloseRunService._build_run_summary(db, latest_run, dict(latest_run.summary or {}))
+            db.commit()
         return res
 
     @staticmethod
@@ -1282,7 +1307,7 @@ class CloseRunService:
         for dec in db.query(CloseDecision).filter(CloseDecision.period == period, CloseDecision.decision == "rejected").all():
             rejected_by_emp[dec.employee_id].append(dec)
 
-        salaries = {s.employee_id: float(s.hourly_rate) for s in db.query(EmployeeSalary).all()}
+        salaries = _load_hourly_rates(db)
 
         # Lookup department cleanly via MasterHRRecord employee_profile if present
         dept_map: Dict[str, str] = {}
@@ -1551,7 +1576,7 @@ class CloseRunService:
         Ranked by (-money_at_risk, age/created_at asc).
         """
         employees = {e.employee_id: e for e in db.query(Employee).all()}
-        salaries = {s.employee_id: float(s.hourly_rate) for s in db.query(EmployeeSalary).all()}
+        salaries = _load_hourly_rates(db)
 
         # Existing explicit HR decisions in this period
         decided_keys = {

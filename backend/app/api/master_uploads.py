@@ -441,9 +441,10 @@ def get_master_stats(
         .filter(
             MasterHRRecord.record_type == "timesheet",
             or_(
-                MasterHRRecord.status == None,
-                MasterHRRecord.status != "approved",
-            )
+                MasterHRRecord.status.is_(None),
+                func.trim(MasterHRRecord.status) == "",
+                func.lower(func.trim(MasterHRRecord.status)) != "approved",
+            ),
         )
         .scalar()
     ) or 0
@@ -452,9 +453,11 @@ def get_master_stats(
         "total_records": total_records,
         "by_record_type": {
             "employee_profile": counts_by_type.get("employee_profile", 0),
+            "attendance": counts_by_type.get("attendance", 0),
             "leave_request": counts_by_type.get("leave_request", 0),
             "leave_balance": counts_by_type.get("leave_balance", 0),
             "timesheet": counts_by_type.get("timesheet", 0),
+            "expense": counts_by_type.get("expense", 0),
             "training": counts_by_type.get("training", 0),
             "engagement_survey": counts_by_type.get("engagement_survey", 0),
             "applicant": counts_by_type.get("applicant", 0),

@@ -45,6 +45,7 @@ class MissingReceiptRule(BaseRule):
                         status=RuleOutcome.UNKNOWN,
                         severity=RuleSeverity.WARNING,
                         evidence={
+                            "data_health_issue": "NEGATIVE_EXPENSE_AMOUNT",
                             "record_id": claim_id,
                             "amount": amount,
                             "message": f"Negative claim amount (${amount:.2f}) indicates corrupted upstream data.",

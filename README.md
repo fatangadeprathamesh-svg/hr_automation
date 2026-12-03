@@ -1,6 +1,9 @@
 # Month-End HR Self-Audit Assistant
 
-> An employee-centric, deterministic, privacy-first month-end audit and compliance platform designed to eliminate payroll discrepancies, expense errors, and compliance blockers before monthly financial close.
+[![CI](https://github.com/fatangadeprathamesh-svg/hr_automation/actions/workflows/ci.yml/badge.svg)](https://github.com/fatangadeprathamesh-svg/hr_automation/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+> An employee-centric, deterministic, privacy-first month-end audit, autonomous close engine, and compliance platform designed to eliminate payroll discrepancies, expense errors, and compliance blockers before monthly financial close.
 
 > [!TIP]
 > ### 🏆 Live Demo & Quick Login Credentials for Judges & Evaluators
@@ -88,6 +91,7 @@ Unlike traditional surveillance tools or subjective grading algorithms, this sys
 | **Sprint 13**| UI/UX Centering & Theme | Graphite & Ice Blue theme tokens, symmetrical layout centering, accessible eye toggle for passwords, auto-dismissing role notices. |
 | **Sprint 14**| Data Sync & Latency Fix | Resolved `EMP0001` vs `EMP001` mapping, fixed Manager crash, optimized SQL aggregations (slashed query time from 4.4s to 0.39s), eliminated tab-switching delay with throttled background refresh. |
 | **Sprint 15**| Auth Hardening & Real Contacts | Login-first `sessionStorage` sessions validated via `GET /api/auth/me`, strict role routing & `strictPort: 3000`, backend `DEV_OTP_CODE=123456` single source of truth, and centralized MIT Academy of Engineering team contact config. |
+| **Phase 11 (B1)**| Autonomous Month-End Close | 7-step idempotent Close Run engine with 3x retry & resume, safe reversible auto-resolution playbooks + Undo, SLA escalation timers (with DEV Demo Timers), ranked HR Decisions Queue, Pre-Payroll Gate (Ready vs Held packs), Impact & Ground-Truth Accuracy metrics, Header Alerts Bell, locally compiled Tailwind CSS v3 bundle, MIT License, and GitHub Actions CI. |
 
 ---
 
@@ -143,6 +147,15 @@ The application enforces strict server-side and client-side isolation for 4 dist
   - `--surface-2`: `#1E293B`
 - **Centered Viewport**: Symmetrical padding across all viewports (`md:pl-28 md:pr-28`) ensures content is centered without left-tilting.
 - **Accessible Password Controls**: Interactive show/hide toggle inside Sign In and Sign Up fields with proper ARIA attributes, keyboard focus, and contrast compliance ($\ge 3:1$).
+- **Production-Compiled Tailwind CSS**: Compiled locally at build time via Tailwind CSS v3 + PostCSS (`frontend/tailwind.config.js`), eliminating runtime external CDN downloads on cold/Incognito page loads.
+
+### E. Autonomous Month-End Close Engine (`/close-run`) & Alerts Bell
+- **7-Step Deterministic Orchestration**: Background Close Run state machine executing (1) Data Health Check $\rightarrow$ (2) Deterministic Audit Engine $\rightarrow$ (3) Safe Auto-Resolution Playbooks $\rightarrow$ (4) Automated Chase Notifications $\rightarrow$ (5) SLA Escalation Timers $\rightarrow$ (6) Pre-Payroll Gate Carve-out $\rightarrow$ (7) Signed SHA-256 Close Pack Generation, with 3x step retries, resume-from-failure, and period idempotency.
+- **Reversible Auto-Resolution Playbooks**: Safely auto-resolves only low-risk items (`MISSING_PUNCH` with approved 6–9.5h same-day timesheet, `HOURS_MISMATCH` $\le$ 60 min on approved timesheet, and duplicate later `DUPLICATE_CLAIM` rows) while preserving maker-checker separation (`MISSING_RECEIPT`, `OVER_LIMIT_CLAIM`, `UNAPPROVED_OVERTIME`, `PENDING_APPROVALS`, and `LEAVE_CONFLICT` are never auto-approved). Every auto-action records JSON evidence, writes an audit ledger entry, and supports 1-click **Undo** by HR.
+- **SLA Escalation & Ranked HR Decisions Queue**: Automatic Employee (24h) $\rightarrow$ Manager (24h) $\rightarrow$ HR escalation (plus an explicit DEV-only **Demo Timers (1m)** switch), feeding an HR queue ranked by financial amount at risk and age with Approve / Reject actions.
+- **Pre-Payroll Gate & Dual Export**: Separates employees with zero blockers (`Ready for Payroll`) from blocked staff (`Held Back` with specific rule reasons) and emits signed PDF + JSON payroll packs.
+- **Impact & Accuracy Analytics**: Live DB-computed automation savings (with editable minutes-saved assumption) and per-rule Precision / Recall verification against ground-truth CSV (`hr_audit_demo_oct_ground_truth.csv`).
+- **Header Alerts Bell (`/api/alerts`)**: Real-time monitoring for stale imports, rejected-row spikes ($>5\%$), stuck steps ($>10$ min), SLA breaches, SHA-256 ledger integrity verification, and close-cutoff blocker forecast.
 
 ---
 
@@ -271,6 +284,18 @@ Every visitor opens at **`/login`**. Sessions are stored per browser tab (`sessi
 | `GET` | `/api/audit/hr-metrics` | HR Admin | Returns company-wide compliance metrics, donuts, and rule stats. |
 | `POST` | `/api/audit/re-run` | HR Admin | Triggers deterministic audit evaluation across all employees. |
 | `GET` | `/api/sync/status` | Authenticated | Returns unified live data sync status across all tables. |
+| **Autonomous Close Run & Alerts** | | | |
+| `POST` | `/api/close-runs` | HR Admin / Service | Starts an idempotent 7-step month-end close run for a period. |
+| `GET` | `/api/close-runs` | HR Admin / Service | Lists close run history with step counts and durations. |
+| `GET` | `/api/close-runs/{id}` | HR Admin / Service | Returns live step progress, retry counts, and run summary. |
+| `POST` | `/api/close-runs/{id}/retry` | HR Admin / Service | Resumes a failed close run from the failed step. |
+| `GET` | `/api/close-runs/period/{period}/auto-resolved` | HR Admin / Service | Lists reversible auto-resolutions with JSON evidence. |
+| `POST` | `/api/auto-resolutions/{id}/undo` | HR Admin / Service | Reverts an auto-resolution and restores prior operational state. |
+| `GET/POST` | `/api/close-runs/period/{period}/decisions` | HR Admin / Service | Lists ranked HR decisions queue and records Approve/Reject sign-off. |
+| `GET` | `/api/close-runs/{id}/pack` | HR Admin / Service | Returns Pre-Payroll Gate ready vs. held employee split and SHA-256 digest. |
+| `GET` | `/api/close-runs/period/{period}/impact` | HR Admin / Service | Computes DB impact metrics and ground-truth per-rule precision/recall. |
+| `GET` | `/api/alerts` | HR Admin / Service | Evaluates stale data, rejected spikes, SLA breaches, ledger verify, and forecast. |
+| `GET` | `/api/notifications/my` | Authenticated | Returns role-scoped in-app chase notifications for Employee/Manager/HR. |
 | **Corrections & Workflow** | | | |
 | `POST` | `/corrections` | Employee | Submits a proposed correction with employee justification. |
 | `GET` | `/corrections/pending` | Manager / HR | Lists pending corrections awaiting manager review. |

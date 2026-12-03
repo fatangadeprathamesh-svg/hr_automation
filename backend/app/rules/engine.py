@@ -228,7 +228,7 @@ class AuditEngine:
             if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) and res_st == "unresolved"
         )
         has_data_health_issue = any(
-            r.is_data_health_issue and res_st == "unresolved"
+            self._is_system_data_health_issue(r) and res_st == "unresolved"
             for r, res_st in zip(all_results, flag_resolutions)
         ) or not is_attendance_feed_complete
         data_health = "incomplete" if has_data_health_issue else "complete"
@@ -314,27 +314,47 @@ class AuditEngine:
         }
 
     @staticmethod
+    def _is_system_data_health_issue(r: RuleResult) -> bool:
+        """Excludes co-occurring employee missing-punch hour-comparison UNKNOWN from system feed health."""
+        if not r.is_data_health_issue:
+            return False
+        if r.rule_id == "HOURS_MISMATCH" and "Incomplete punch prevents hour comparison" in str(r.evidence.get("message", "")):
+            return False
+        return True
+
+    @staticmethod
     def _load_resolved_overrides(
         db: Session, period: str, employee_id: Optional[str] = None
     ) -> Dict[tuple, str]:
         """Returns active auto-resolution or HR-decision overrides for the period."""
-        overrides: Dict[tuple, str] = {}
-        ar_q = db.query(AutoResolution).filter(
-            AutoResolution.period == period,
-            AutoResolution.status == "applied",
-        )
-        dec_q = db.query(CloseDecision).filter(
-            CloseDecision.period == period,
-            CloseDecision.decision == "approved",
-        )
-        if employee_id:
-            ar_q = ar_q.filter(AutoResolution.employee_id == employee_id)
-            dec_q = dec_q.filter(CloseDecision.employee_id == employee_id)
+        from sqlalchemy import inspect
+        from sqlalchemy.exc import SQLAlchemyError
 
-        for ar in ar_q.all():
-            overrides[(ar.employee_id, ar.rule_id, str(ar.record_id or ""))] = "auto_resolved"
-        for dec in dec_q.all():
-            overrides[(dec.employee_id, dec.rule_id, str(dec.record_id or ""))] = "waived"
+        overrides: Dict[tuple, str] = {}
+        try:
+            insp = inspect(db.get_bind())
+            has_ar = insp.has_table("auto_resolutions")
+            has_dec = insp.has_table("close_decisions")
+            if has_ar:
+                ar_q = db.query(AutoResolution).filter(
+                    AutoResolution.period == period,
+                    AutoResolution.status == "applied",
+                )
+                if employee_id:
+                    ar_q = ar_q.filter(AutoResolution.employee_id == employee_id)
+                for ar in ar_q.all():
+                    overrides[(ar.employee_id, ar.rule_id, str(ar.record_id or ""))] = "auto_resolved"
+            if has_dec:
+                dec_q = db.query(CloseDecision).filter(
+                    CloseDecision.period == period,
+                    CloseDecision.decision == "approved",
+                )
+                if employee_id:
+                    dec_q = dec_q.filter(CloseDecision.employee_id == employee_id)
+                for dec in dec_q.all():
+                    overrides[(dec.employee_id, dec.rule_id, str(dec.record_id or ""))] = "waived"
+        except SQLAlchemyError:
+            return {}
         return overrides
 
     def evaluate_all_employees(
@@ -459,7 +479,7 @@ class AuditEngine:
                     if r.severity == RuleSeverity.WARNING and r.status in (RuleOutcome.FAIL, RuleOutcome.UNKNOWN) and res_st == "unresolved"
                 )
                 has_data_health_issue = any(
-                    r.is_data_health_issue and res_st == "unresolved"
+                    self._is_system_data_health_issue(r) and res_st == "unresolved"
                     for r, res_st in zip(all_results, flag_resolutions)
                 ) or not is_attendance_feed_complete
                 data_health = "incomplete" if has_data_health_issue else "complete"
