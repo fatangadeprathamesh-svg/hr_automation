@@ -1232,49 +1232,7 @@ export async function fetchHRMetrics(period = "2026-10") {
     return getMockForPeriod(period);
   }
 
-  try {
-    const data = await apiFetch(`/api/audit/hr-metrics?period=${period}`);
-    return data;
-  } catch (e) {
-    if (e.isAuthFailure) throw e;
-    console.warn("Could not fetch real HR metrics:", e);
-    try {
-      const list = await apiFetch(`/submissions?period=${period}`);
-      const items = Array.isArray(list) ? list : [];
-      const submitted = items.filter((s) => s.status === "submitted" || s.status === "approved").length;
-      return {
-        period,
-        submitted_count: submitted,
-        pending_count: Math.max(0, items.length - submitted),
-        total_employees: items.length,
-        open_blockers: 0,
-        average_readiness: items.length > 0 ? Math.round((submitted / items.length) * 100) : 100,
-        average_resolve_days: 1.2,
-        submission_donut: [
-          { name: "Submitted", value: submitted, fill: "#10B981" },
-          { name: "Pending", value: Math.max(0, items.length - submitted), fill: "#D4A84B" },
-        ],
-        issues_by_rule: [],
-        top_recurring_issues: [],
-      };
-    } catch (_) {
-      return {
-        period,
-        submitted_count: 0,
-        pending_count: 0,
-        total_employees: 0,
-        open_blockers: 0,
-        average_readiness: 100,
-        average_resolve_days: 1.2,
-        submission_donut: [
-          { name: "Submitted", value: 0, fill: "#10B981" },
-          { name: "Pending", value: 0, fill: "#D4A84B" },
-        ],
-        issues_by_rule: [],
-        top_recurring_issues: [],
-      };
-    }
-  }
+  return await apiFetch(`/api/audit/hr-metrics?period=${period}`);
 }
 
 export async function fetchManagerMetrics(period = "2026-10") {

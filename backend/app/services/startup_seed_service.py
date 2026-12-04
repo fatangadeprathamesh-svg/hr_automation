@@ -56,6 +56,24 @@ def _update_seed_state(**kwargs) -> None:
         _seed_state.update(kwargs)
 
 
+def mark_stale_uploads_failed(db) -> int:
+    """Marks any leftover in-flight MasterUpload rows from a prior crash/restart as failed."""
+    stale = (
+        db.query(MasterUpload)
+        .filter(MasterUpload.status.in_(["queued", "processing"]))
+        .all()
+    )
+    if not stale:
+        return 0
+    for row in stale:
+        row.status = "failed"
+        if not row.error_message:
+            row.error_message = "Interrupted mid-import before completion (server restarted)."
+    db.commit()
+    logger.warning("Recovered %d interrupted upload(s) and marked them failed on startup.", len(stale))
+    return len(stale)
+
+
 def run_alembic_migrations() -> None:
     """
     Runs `alembic upgrade head` programmatically on startup.

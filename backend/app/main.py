@@ -33,6 +33,7 @@ from app.api.close_runs import router as close_runs_router
 from app.services.purge_service import ensure_baseline_schema_and_accounts, purge_all_demo_data
 from app.services.startup_seed_service import (
     run_alembic_migrations,
+    mark_stale_uploads_failed,
     start_background_demo_seed,
     start_post_seed_automation_background,
     start_escalation_background_tick,
@@ -50,25 +51,35 @@ async def lifespan(app: FastAPI):
     # On every startup (outside unit tests): run Alembic migrations, verify personas,
     # and if employees table was empty, launch background demo seed after server accepts requests.
     if not os.environ.get("PYTEST_CURRENT_TEST"):
-        run_alembic_migrations()
-        db = SessionLocal()
         try:
-            employees_empty = (db.query(Employee).count() == 0)
-            ensure_baseline_schema_and_accounts(db)
-            seed_policy_versions(db)
-            has_uploads = db.query(MasterUpload).first() is not None
-            emp_count_after = db.query(Employee).count()
-        finally:
-            db.close()
+            run_alembic_migrations()
+            db = SessionLocal()
+            try:
+                mark_stale_uploads_failed(db)
+                employees_empty = (db.query(Employee).count() == 0)
+                ensure_baseline_schema_and_accounts(db)
+                seed_policy_versions(db)
+                has_uploads = db.query(MasterUpload).first() is not None
+                emp_count_after = db.query(Employee).count()
+            finally:
+                db.close()
 
-        if settings.SEED_DEMO_DATA and (employees_empty or (emp_count_after <= 4 and not has_uploads)):
-            start_background_demo_seed("hr_audit_demo_oct.csv")
-        else:
-            _update_seed_state(state="ready", phase="Demo data ready", progress_pct=100.0)
-            if settings.SEED_DEMO_DATA:
-                start_post_seed_automation_background("2026-10")
+            if settings.SEED_DEMO_DATA and (employees_empty or (emp_count_after <= 4 and not has_uploads)):
+                start_background_demo_seed("hr_audit_demo_oct.csv")
+            else:
+                _update_seed_state(state="ready", phase="Demo data ready", progress_pct=100.0)
+                if settings.SEED_DEMO_DATA:
+                    start_post_seed_automation_background("2026-10")
 
-        start_escalation_background_tick(60)
+            start_escalation_background_tick(60)
+        except Exception as exc:
+            ref = uuid.uuid4().hex[:8]
+            logger.exception("Startup initialization failed safely [ref=%s]: %s", ref, exc)
+            _update_seed_state(
+                state="failed",
+                phase="Startup database check failed",
+                error=f"Startup initialization failed (ref: {ref})",
+            )
     yield
 
 

@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 from collections import defaultdict
 from datetime import datetime, date, timedelta, timezone
@@ -42,6 +43,7 @@ from app.models.master_hr import MasterHRRecord, MasterUpload
 from app.rules.engine import AuditEngine, get_period_date_range
 
 logger = logging.getLogger(__name__)
+_close_run_start_lock = threading.Lock()
 
 CLOSE_STEPS: List[Tuple[int, str, str]] = [
     (1, "data_check", "Data Check"),
@@ -247,54 +249,55 @@ class CloseRunService:
         organization_id: str,
         config_overrides: Optional[Dict[str, Any]] = None,
     ) -> CloseRun:
-        active = (
-            db.query(CloseRun)
-            .filter(
-                CloseRun.organization_id == organization_id,
-                CloseRun.period == period,
-                CloseRun.status.in_(["queued", "running"]),
-            )
-            .first()
-        )
-        if active:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"A close run ({active.close_run_id}) is already in progress for period {period}.",
-            )
-
-        cfg = CloseRunService.merge_config(config_overrides)
-        run_id = generate_uuid()
-        run = CloseRun(
-            close_run_id=run_id,
-            organization_id=organization_id,
-            period=period,
-            status="queued",
-            triggered_by=actor_id,
-            current_step_index=0,
-            current_step_name="Queued",
-            config=cfg,
-            summary={},
-            started_at=_utcnow(),
-            created_at=_utcnow(),
-        )
-        db.add(run)
-        for order, key, name in CLOSE_STEPS:
-            db.add(
-                CloseRunStep(
-                    step_id=generate_uuid(),
-                    close_run_id=run_id,
-                    step_order=order,
-                    step_key=key,
-                    step_name=name,
-                    status="pending",
-                    attempts=0,
-                    max_retries=3,
-                    counts={},
+        with _close_run_start_lock:
+            active = (
+                db.query(CloseRun)
+                .filter(
+                    CloseRun.organization_id == organization_id,
+                    CloseRun.period == period,
+                    CloseRun.status.in_(["queued", "running"]),
                 )
+                .first()
             )
-        db.commit()
-        db.refresh(run)
-        return run
+            if active:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"A close run ({active.close_run_id}) is already in progress for period {period}.",
+                )
+
+            cfg = CloseRunService.merge_config(config_overrides)
+            run_id = generate_uuid()
+            run = CloseRun(
+                close_run_id=run_id,
+                organization_id=organization_id,
+                period=period,
+                status="queued",
+                triggered_by=actor_id,
+                current_step_index=0,
+                current_step_name="Queued",
+                config=cfg,
+                summary={},
+                started_at=_utcnow(),
+                created_at=_utcnow(),
+            )
+            db.add(run)
+            for order, key, name in CLOSE_STEPS:
+                db.add(
+                    CloseRunStep(
+                        step_id=generate_uuid(),
+                        close_run_id=run_id,
+                        step_order=order,
+                        step_key=key,
+                        step_name=name,
+                        status="pending",
+                        attempts=0,
+                        max_retries=3,
+                        counts={},
+                    )
+                )
+            db.commit()
+            db.refresh(run)
+            return run
 
     @staticmethod
     def execute_close_run_sync(
