@@ -24,9 +24,25 @@ npm-debug.log*
 
 # Environment and secrets
 .env
+.env.*
+!.env.example
 backend/.env
+backend/.env.*
 frontend/.env
+frontend/.env.*
 *.local
+
+# Databases
+*.sqlite
+*.sqlite3
+*.sqlite*
+
+# Logs & QA tooling
+*.log
+logs/
+qa/
+.n8n/
+n8n_data/
 
 # IDE & OS
 .vscode/

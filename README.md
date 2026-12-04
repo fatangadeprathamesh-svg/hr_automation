@@ -246,8 +246,11 @@ See "Autonomous Month-End Close" above for 300-employee October dataset metrics.
 
 ### Step 1: Backend Setup
 ```powershell
-# Navigate to backend directory
-cd C:\Users\Dell\Downloads\hr-self-audit\backend
+# Clone repository and navigate to backend directory
+cd hr_automation\backend
+
+# Copy .env.example (uses local SQLite by default and DEV OTP 123456)
+Copy-Item ..\.env.example .env
 
 # Create virtual environment and activate
 python -m venv venv
@@ -265,8 +268,8 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ### Step 2: Frontend Setup (Separate Terminal)
 ```powershell
-# Navigate to frontend directory
-cd C:\Users\Dell\Downloads\hr-self-audit\frontend
+# From repository root, navigate to frontend directory
+cd hr_automation\frontend
 
 # Install frontend dependencies
 npm install
