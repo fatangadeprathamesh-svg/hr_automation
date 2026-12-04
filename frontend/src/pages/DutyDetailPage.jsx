@@ -386,7 +386,7 @@ export default function DutyDetailPage() {
                 const isMaker = task.is_maker || (task.prepared_by === persona.id);
                 return (
                   <GlassCard key={task.id} className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div className="space-y-1.5 max-w-2xl">
+                    <div className="space-y-1.5 flex-1 min-w-0 w-full max-w-2xl">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 uppercase">
                           Awaiting Decision
@@ -406,8 +406,8 @@ export default function DutyDetailPage() {
 
                       {/* Payload Snapshot */}
                       {task.payload && Object.keys(task.payload).length > 0 && (
-                        <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/50 dark:border-slate-800 text-[11px] font-mono text-slate-600 dark:text-slate-300 overflow-x-auto max-h-28">
-                          <pre>{JSON.stringify(task.payload, null, 2)}</pre>
+                        <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/50 dark:border-slate-800 text-[11px] font-mono text-slate-600 dark:text-slate-300 overflow-x-auto max-h-28 max-w-full">
+                          <pre className="whitespace-pre-wrap break-all">{JSON.stringify(task.payload, null, 2)}</pre>
                         </div>
                       )}
                     </div>
@@ -506,9 +506,9 @@ export default function DutyDetailPage() {
 
             {/* Latest run result */}
             {botRunResult && (
-              <div className="mt-5 p-4 rounded-xl bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto">
+              <div className="mt-5 p-4 rounded-xl bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto max-w-full">
                 <span className="text-[var(--accent-text)] font-bold block mb-1">&gt; Bot Execution Output:</span>
-                <pre>{JSON.stringify(botRunResult, null, 2)}</pre>
+                <pre className="whitespace-pre-wrap break-all">{JSON.stringify(botRunResult, null, 2)}</pre>
               </div>
             )}
           </GlassCard>
@@ -755,6 +755,7 @@ export default function DutyDetailPage() {
                 No finalized records yet for this duty.
               </div>
             ) : (
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 text-[11px] font-bold text-slate-500 uppercase">
@@ -783,6 +784,7 @@ export default function DutyDetailPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         </div>

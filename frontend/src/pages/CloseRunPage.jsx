@@ -597,7 +597,7 @@ export default function CloseRunPage() {
                       key={item.item_key}
                       className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/50 dark:bg-slate-900/40 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
                     >
-                      <div className="space-y-1.5">
+                      <div className="space-y-1.5 flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-xs font-bold text-[var(--accent-text)]">
                             {item.rule_id}
@@ -618,7 +618,7 @@ export default function CloseRunPage() {
                         <p className="text-xs text-slate-700 dark:text-slate-300">
                           <strong>Recommended:</strong> {item.recommended_action}
                         </p>
-                        <pre className="text-[10px] font-mono bg-slate-900/5 dark:bg-black/30 p-2 rounded-lg overflow-x-auto text-slate-600 dark:text-slate-400">
+                        <pre className="text-[10px] font-mono bg-slate-900/5 dark:bg-black/30 p-2 rounded-lg whitespace-pre-wrap break-all overflow-x-auto text-slate-600 dark:text-slate-400">
                           {JSON.stringify(item.evidence)}
                         </pre>
                       </div>
@@ -678,7 +678,7 @@ export default function CloseRunPage() {
                       key={ar.resolution_id}
                       className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/50 dark:bg-slate-900/40 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
                     >
-                      <div className="space-y-1.5">
+                      <div className="space-y-1.5 flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
                             {ar.action_type}
@@ -693,11 +693,11 @@ export default function CloseRunPage() {
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-300">
                           <strong>Applied:</strong>{' '}
-                          <span className="font-mono text-[11px]">
+                          <span className="font-mono text-[11px] break-all">
                             {JSON.stringify(ar.applied_changes)}
                           </span>
                         </div>
-                        <pre className="text-[10px] font-mono bg-slate-900/5 dark:bg-black/30 p-2 rounded-lg overflow-x-auto text-slate-600 dark:text-slate-400">
+                        <pre className="text-[10px] font-mono bg-slate-900/5 dark:bg-black/30 p-2 rounded-lg whitespace-pre-wrap break-all overflow-x-auto text-slate-600 dark:text-slate-400">
                           {JSON.stringify(ar.evidence)}
                         </pre>
                       </div>
