@@ -29,6 +29,13 @@ def _require_hr_or_service(actor: ActorIdentity) -> None:
         )
 
 
+def _require_hr_or_service_actor(
+    actor: ActorIdentity = Depends(get_current_actor),
+) -> ActorIdentity:
+    _require_hr_or_service(actor)
+    return actor
+
+
 def _serialize_step(step: CloseRunStep) -> Dict[str, Any]:
     return {
         "step_id": step.step_id,
@@ -101,11 +108,10 @@ class DecisionActionRequest(BaseModel):
 def trigger_close_run(
     req: StartCloseRunRequest,
     background_tasks: BackgroundTasks,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
     """Starts an autonomous month-end close run for a period (HR Admin or n8n service key only)."""
-    _require_hr_or_service(actor)
 
     run = CloseRunService.start_close_run(
         db=db,
@@ -136,10 +142,9 @@ def trigger_close_run(
 def list_close_runs(
     period: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     q = db.query(CloseRun).filter(CloseRun.organization_id == actor.organization_id)
     if period:
         q = q.filter(CloseRun.period == period)
@@ -150,10 +155,9 @@ def list_close_runs(
 @router.get("/api/close-runs/{close_run_id}", status_code=status.HTTP_200_OK)
 def get_close_run_status(
     close_run_id: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     run = db.query(CloseRun).filter(CloseRun.close_run_id == close_run_id).first()
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Close run not found.")
@@ -165,10 +169,9 @@ def retry_close_run(
     close_run_id: str,
     background_tasks: BackgroundTasks,
     run_sync: bool = Query(False),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     run = CloseRunService.retry_failed_run(db=db, close_run_id=close_run_id, run_sync=run_sync)
     if not run_sync:
         background_tasks.add_task(CloseRunService.run_close_background, run.close_run_id, True)
@@ -178,10 +181,9 @@ def retry_close_run(
 @router.post("/api/close-runs/{close_run_id}/advance-escalation", status_code=status.HTTP_200_OK)
 def advance_run_escalation(
     close_run_id: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     run = db.query(CloseRun).filter(CloseRun.close_run_id == close_run_id).first()
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Close run not found.")
@@ -193,10 +195,9 @@ def advance_run_escalation(
 @router.get("/api/close-runs/{close_run_id}/pack", status_code=status.HTTP_200_OK)
 def get_close_pack_details(
     close_run_id: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     pack = db.query(PayrollGatePack).filter(PayrollGatePack.close_run_id == close_run_id).first()
     if not pack:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pre-payroll gate pack not found for this run.")
@@ -218,10 +219,9 @@ def get_close_pack_details(
 def download_close_pack_file(
     close_run_id: str,
     file_type: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     pack = db.query(PayrollGatePack).filter(PayrollGatePack.close_run_id == close_run_id).first()
     if not pack:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pre-payroll gate pack not found.")
@@ -243,10 +243,9 @@ def download_close_pack_file(
 @router.get("/api/close-runs/period/{period}/auto-resolved", status_code=status.HTTP_200_OK)
 def list_auto_resolved_items(
     period: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     items = (
         db.query(AutoResolution)
         .filter(AutoResolution.period == period)
@@ -285,10 +284,9 @@ def list_auto_resolved_items(
 def undo_auto_resolution(
     resolution_id: str,
     req: UndoAutoResolveRequest = UndoAutoResolveRequest(),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     return CloseRunService.undo_auto_resolution(
         db=db,
         resolution_id=resolution_id,
@@ -300,10 +298,9 @@ def undo_auto_resolution(
 @router.get("/api/close-runs/period/{period}/decisions", status_code=status.HTTP_200_OK)
 def get_decisions_needed_queue(
     period: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     queue = CloseRunService.get_decisions_needed_queue(db=db, period=period)
     return {"period": period, "count": len(queue), "items": queue}
 
@@ -312,10 +309,9 @@ def get_decisions_needed_queue(
 def submit_hr_decision(
     period: str,
     req: DecisionActionRequest,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     return CloseRunService.decide_hr_queue_item(
         db=db,
         period=period,
@@ -333,10 +329,9 @@ def submit_hr_decision(
 def get_close_impact(
     period: str,
     assumed_minutes: float = Query(4.0, ge=0.5, le=120.0),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     return CloseRunService.compute_impact_metrics(
         db=db,
         period=period,
@@ -349,10 +344,9 @@ def get_close_impact(
 def get_hr_alerts(
     period: str = Query("2026-10"),
     stale_hours: float = Query(24.0, ge=1.0, le=720.0),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(_require_hr_or_service_actor),
     db: Session = Depends(get_db),
 ):
-    _require_hr_or_service(actor)
     return CloseRunService.compute_alerts(
         db=db,
         period=period,

@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.auth.security import get_current_actor, ActorIdentity
+from app.auth.security import get_current_actor, require_role, ActorIdentity
 from app.exports.service import SubmissionGateService
 from app.models.hr import ExportRun
 
@@ -27,19 +27,13 @@ class DeliverDestinationRequest(BaseModel):
 def create_export(
     req: CreateExportRequest,
     x_idempotency_key: Optional[str] = Header(None),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "service")),
     db: Session = Depends(get_db),
 ):
     """
     Generates identical PDF and JSON packs from the frozen snapshot.
     Handles repeated export attempts idempotently.
     """
-    if actor.role not in ("hr_admin", "service"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Only HR administrators or service accounts can generate export packs.",
-        )
-
     result = SubmissionGateService.generate_export_pack(
         db=db,
         snapshot_id=req.snapshot_id,
@@ -52,7 +46,7 @@ def create_export(
 
 @router.get("", status_code=status.HTTP_200_OK)
 def list_exports(
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """Lists all generated export runs with status and download references."""
@@ -76,7 +70,7 @@ def list_exports(
 @router.get("/{export_run_id}")
 def get_export_status(
     export_run_id: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """Retrieves export run details, file URIs, and delivery state."""
@@ -101,7 +95,7 @@ def get_export_status(
 def download_export_file(
     export_run_id: str,
     file_type: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """Serves the generated PDF or JSON audit pack file for viewing or downloading."""
@@ -129,13 +123,10 @@ def download_export_file(
 @router.post("/deliver-destination", status_code=status.HTTP_200_OK)
 def deliver_export_to_destination(
     req: DeliverDestinationRequest,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "service")),
     db: Session = Depends(get_db),
 ):
     """Reconciles acknowledgement and finalizes delivery to destination system."""
-    if actor.role not in ("service", "hr_admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-
     return SubmissionGateService.reconcile_and_deliver(
         db=db,
         export_run_id=req.export_run_id,

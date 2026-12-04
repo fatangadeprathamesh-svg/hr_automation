@@ -35,8 +35,12 @@ def test_dev_token_authentication(client):
 
 
 def test_get_persona_jwt_endpoint(client):
-    """Verifies minting real JWTs via /auth/token/{persona_id}."""
-    resp = client.get("/auth/token/EMP001")
+    """Verifies minting real JWTs via /auth/token/{persona_id} requires HR/service auth in dev mode."""
+    assert client.get("/auth/token/EMP001").status_code == 401
+    resp = client.get(
+        "/auth/token/EMP001",
+        headers={"Authorization": "Bearer DEV_TOKEN_HR001_hr_admin"},
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert data["persona_id"] == "EMP001"

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.auth.security import get_current_actor, ActorIdentity
+from app.auth.security import get_current_actor, require_role, ActorIdentity
 from app.models.hr import AuditEvent
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
@@ -27,7 +27,7 @@ class DispatchNotificationRequest(BaseModel):
 @router.post("/check-dedup", status_code=status.HTTP_200_OK)
 def check_deduplication(
     req: DedupCheckRequest,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """
@@ -54,7 +54,7 @@ def check_deduplication(
 @router.post("/dispatch", status_code=status.HTTP_200_OK)
 def dispatch_notification(
     req: DispatchNotificationRequest,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """

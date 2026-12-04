@@ -663,10 +663,10 @@ def list_audit_events(
     - Manager: team events only
     - HR / Service: all events
     """
-    if actor.role == "employee":
+    if actor.role in ("employee", "ic_member"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden (403): Operation not permitted for role 'employee'. Audit log is restricted to managers and HR administrators.",
+            detail=f"Forbidden (403): Operation not permitted for role '{actor.role}'. Audit log is restricted to managers and HR administrators.",
         )
 
     base_query = db.query(AuditEvent).filter(AuditEvent.organization_id == actor.organization_id)

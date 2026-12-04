@@ -171,8 +171,17 @@ def get_current_user_profile(actor: ActorIdentity = Depends(get_current_actor)):
 
 
 @app.get("/auth/token/{persona_id}")
-def get_persona_jwt_token(persona_id: str, db: Session = Depends(get_db)):
-    """Provides a valid signed JWT for test personas."""
+def get_persona_jwt_token(
+    persona_id: str,
+    actor: ActorIdentity = Depends(require_role("hr_admin", "service")),
+    db: Session = Depends(get_db),
+):
+    """Provides a valid signed JWT for test personas in DEV mode (HR Admin / service only)."""
+    if not settings.is_dev_mode:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token impersonation helper is disabled outside development mode.",
+        )
     pid = persona_id.upper()
     role_map = {
         "EMP0001": "employee",

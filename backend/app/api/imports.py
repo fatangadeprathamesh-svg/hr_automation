@@ -16,19 +16,13 @@ async def create_import(
     is_complete_feed: bool = Form(True),
     file: UploadFile = File(...),
     x_idempotency_key: Optional[str] = Header(None),
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "service")),
     db: Session = Depends(get_db),
 ):
     """
     Ingests source CSV data into the database ledger with strict provenance,
     foreign key validation, and replay prevention.
     """
-    # Authorization: Only service or HR Admin can perform imports
-    if actor.role not in ("service", "hr_admin"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only service accounts or HR administrators can trigger source imports.",
-        )
 
     content_bytes = await file.read()
     try:
@@ -56,7 +50,7 @@ async def create_import(
 @router.get("/{import_id}")
 def get_import(
     import_id: str,
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "service")),
     db: Session = Depends(get_db),
 ):
     """Retrieves metadata and status for a specific source import batch."""

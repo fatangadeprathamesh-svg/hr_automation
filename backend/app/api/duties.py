@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, or_
 
 from app.database import get_db
-from app.auth.security import get_current_actor, ActorIdentity
+from app.auth.security import get_current_actor, require_role, ActorIdentity
 from app.models.hr import Employee, Leave, Attendance, AuditEvent
 from app.models.duties import (
     DutyTask,
@@ -773,6 +773,7 @@ def submit_leave_request(
     Submits an employee leave request and triggers the deterministic 4-rule auto-approval engine.
     Compliant requests are auto-approved instantly with evidence logged to the ledger.
     """
+    check_ic_member_duty_access(actor, "attendance_leave")
     result = AttendanceLeaveEngine.process_leave_request(
         db=db,
         employee_id=actor.actor_id,
@@ -800,6 +801,7 @@ def get_printable_payslip(
     db: Session = Depends(get_db),
 ):
     """Generates clean, printable HTML payslip matching enterprise specifications."""
+    check_ic_member_duty_access(actor, "payroll_statutory")
     # Employee privacy: employee can only see their own payslip
     if actor.role == "employee" and actor.actor_id != employee_id:
         raise HTTPException(status_code=403, detail="Forbidden: You can only view your own payslip.")
@@ -909,7 +911,7 @@ def get_printable_payslip(
 @router.get("/payroll_statutory/challans-csv")
 def download_challans_csv(
     period: str = "2026-10",
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """Exports statutory liability summary challan CSV."""
@@ -938,7 +940,7 @@ def download_challans_csv(
 def download_registers_csv(
     register_type: str = "form_b_wages",
     period: str = "2026-10",
-    actor: ActorIdentity = Depends(get_current_actor),
+    actor: ActorIdentity = Depends(require_role("hr_admin", "hr", "manager", "service")),
     db: Session = Depends(get_db),
 ):
     """Exports Form B (Wages Register) or Form D (Muster Roll) CSV."""
@@ -1109,6 +1111,7 @@ def search_policies(
     Deterministic keyword search over policy library markdown text.
     Zero external AI calls.
     """
+    check_ic_member_duty_access(actor, "policies_records")
     term = q.strip().lower()
     policies = db.query(PolicyLibraryItem).filter(PolicyLibraryItem.is_published == True).all()
     matches = []
@@ -1148,5 +1151,6 @@ def trigger_ai_draft_hook(
     actor: ActorIdentity = Depends(get_current_actor),
 ):
     """Clearly marked hook for AI drafting with deterministic DEV-mode stub."""
+    check_ic_member_duty_access(actor, duty_key)
     res = draft_duty_content_ai(duty_key=duty_key, context=req.context)
     return res
