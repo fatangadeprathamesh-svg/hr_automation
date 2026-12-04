@@ -24,8 +24,9 @@ RULE_MAP_REVERSE = {
 
 
 def test_dataset_verification_and_precision_recall(db_session: Session):
-    csv_path = Path("dataset/hr_audit_master.csv")
-    gt_path = Path("dataset/issues_ground_truth.csv")
+    repo_root = Path(__file__).resolve().parents[2]
+    csv_path = repo_root / "dataset" / "hr_audit_master.csv"
+    gt_path = repo_root / "dataset" / "issues_ground_truth.csv"
 
     assert csv_path.exists(), f"Missing dataset file: {csv_path}"
     assert gt_path.exists(), f"Missing ground truth file: {gt_path}"

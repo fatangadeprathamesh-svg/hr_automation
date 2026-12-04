@@ -334,7 +334,7 @@ Every visitor opens at **`/login`**. Sessions are stored per browser tab (`sessi
 | **Corrections & Workflow** | | | |
 | `POST` | `/corrections` | Employee | Submits a proposed correction with employee justification. |
 | `GET` | `/corrections/pending` | Manager / HR | Lists pending corrections awaiting manager review. |
-| `POST` | `/corrections/{id}/review` | Manager / HR | Signs off (approves or rejects) a correction with reasoning. |
+| `POST` | `/corrections/{id}/decision` | Manager / HR | Signs off (approves or rejects) a correction with `manager_reason`. |
 | `POST` | `/submissions` | Employee | Packages and freezes month-end audit pack (requires 0 blockers). |
 | **Master HR Uploads** | | | |
 | `POST` | `/api/uploads` | HR Admin | Streaming chunked upload of 55/61-column master HR CSV file. |
@@ -371,21 +371,18 @@ Every visitor opens at **`/login`**. Sessions are stored per browser tab (`sessi
 Execute the automated system verification tests at any time:
 
 ```powershell
-# 1. Run Backend Auth, OTP, Consent & RBAC Tests
-$env:PYTHONPATH="C:\Users\Dell\Downloads\hr-self-audit;C:\Users\Dell\Downloads\hr-self-audit\backend"
-.\backend\venv\Scripts\python.exe -m pytest backend\tests\test_stage6_auth.py backend\tests\test_cookie_consent.py backend\tests\test_dev_auth_and_sync.py backend\tests\test_role_rbac_and_sync.py -v
+# 1. Run Complete Backend Test Suite (from repo root)
+$env:PYTHONPATH="backend;."
+.\backend\venv\Scripts\python.exe -m pytest backend\tests\ -q
 
 # 2. Run Frontend Session/Auth & Cookie Consent Tests
 npm --prefix frontend run test:auth
 npm --prefix frontend run test:consent
 
-# 3. Run Comprehensive System Verification (Readiness, Manager, HR, Sync, POSH)
-python backend/tests/verify_all.py
+# 3. Validate n8n Workflow Blueprints
+.\backend\venv\Scripts\python.exe n8n\validate_workflows.py
 
-# 4. Run Master Dataset Precision & Recall Verification
-python backend/tests/test_dataset_verification.py
-
-# 5. Build Frontend Production Bundle
+# 4. Build Frontend Production Bundle
 npm --prefix frontend run build
 ```
 
